@@ -32,7 +32,7 @@ import urllib.parse
 import urllib.request
 
 SKIP_DIRS = {
-    ".git", "re", "firmware_from_cd", ".workbuddy", ".mimic-cache",
+    ".git", "re", "firmware_from_cd",
     "__pycache__", "node_modules",
 }
 FENCE_RE = re.compile(r"^(\s*)(`{3,}|~{3,})")

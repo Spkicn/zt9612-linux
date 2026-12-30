@@ -9,7 +9,7 @@
 表达；emoji 在终端、diff、邮件与补丁里表现不一致，会污染 `grep` 结果，也让文档显得不严肃。
 
 检查范围：默认扫描仓库根下的文本文件，跳过二进制、版本控制目录与本地保留的大体量数据
-（`re/`、`firmware_from_cd/`、`.workbuddy/`）。公开 CI 树上没有这些目录，判断逻辑不变。
+（`re/`、`firmware_from_cd/`）。公开 CI 树上没有这些目录，判断逻辑不变。
 
 用法：
     python ci/emoji_check.py            # 只报问题；有 emoji 时退出码 1
@@ -43,7 +43,7 @@ TEXT_EXT = {
 TEXT_NAMES = {"Makefile", "MAINTAINERS", "LICENSE", "dkms.conf", "supported-device-IDs"}
 
 # 跳过：版本控制、本地保留的大体量数据与二进制目录、缓存。
-SKIP_DIRS = {".git", "re", "firmware_from_cd", ".workbuddy", "__pycache__", "node_modules"}
+SKIP_DIRS = {".git", "re", "firmware_from_cd", "__pycache__", "node_modules"}
 SKIP_EXT = {".bin", ".pcap", ".ko", ".o", ".zst", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".pdf"}
 
 

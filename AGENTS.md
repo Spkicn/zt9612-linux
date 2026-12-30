@@ -11,7 +11,17 @@ ZT9612U（ZTOP / ACEV100，`350b:9612`）USB Wi-Fi 6 网卡的独立实现 Linux
 
 ## 构建与验证
 
-驱动是 out-of-tree 内核模块，**必须在 Linux 目标机上编译**（Windows 开发机没有内核头文件），
+驱动是 out-of-tree 内核模块，使用 Linux 内核构建系统。Windows 开发时，先用
+[KmodLab](CONTRIBUTING.md#kmodlab) 在 WSL2 编译并在 QEMU 验证无卡加载。
+框架与本仓库同级时，从仓库根目录执行：
+
+```powershell
+..\KmodLab\kmodlab.cmd doctor
+..\KmodLab\kmodlab.cmd test kmodlab.toml
+```
+
+测试只覆盖编译、USB 别名、模块加载和驱动注册。基础调试内核需加 `ci/kmodlab-wifi.config`。
+禁止把无卡测试当作固件、IPC、联网或拔卡回归。**L2/L3 仍须在 Linux 目标机上编译并实机验证**。
 编译下限内核 6.12（`dkms.conf` 的 `BUILD_EXCLUSIVE_KERNEL`；驱动 include 的是 6.12 才改名的
 `linux/unaligned.h`）。**6.17 给 `config` 等 op 加了 `radio_idx`，驱动内有 `LINUX_VERSION_CODE`
 兼容转发；CI 的 `build-kernel-matrix` 对 6.12/6.14/6.16 做编译取证（运行行为仍以实机为准）。**
@@ -29,23 +39,24 @@ make                 # 生成 zt9612.ko；可覆盖 KVER / KSRC(KERNEL_SRC) / JO
 make checkpatch      # --no-tree --strict --max-line-length=100；新增代码不得引入新告警
 make sign            # Secure Boot 机器：MOK 签名；make sign-install = sign + install
 make help
+cd ..
 
 sudo dmesg -C && sudo modprobe --ignore-install zt9612 && sudo dmesg | tail -30
-sudo python3 scripts/zt9612-devtest.py     # 期望「往返成功 2/2」
+sudo python3 scripts/zt9612-devtest.py --execute     # 期望「往返成功 2/2」
 
 python ci/version_check.py   # 改版本号或 README 状态后必跑：dkms.conf / MODULE_VERSION /
                              # CHANGELOG 最新已发布小节 / README 最新发布 四处必须一致
 ```
 
-**没有自动化运行时测试**：CI 只做编译（build.yml，ubuntu-24.04 阻塞）、checkpatch（只有
+**公开 CI 未运行 KmodLab 或实机测试**。CI 只做编译（build.yml，ubuntu-24.04 阻塞）、checkpatch（只有
 ERROR 阻塞，WARNING/CHECK 是存量告警不阻塞）、shellcheck、版本一致 + emoji + markdown +
-相对链接 + USB ID + C 注释结构检查（docs.yml）；
-回归 100% 靠真机人工验证。`python tools/doc_lint.py` 只在本地完整树可用
+相对链接 + USB ID + C 注释结构检查、IPC 脚本合成帧测试（docs.yml）；
+设备功能回归靠真机人工验证。`python tools/doc_lint.py` 只在本地完整树可用
 （参数表 / 默认值 / CRLF / 行数引用），公开树没有 `tools/` 与 `docs/`。
 
 固件不入库（厂商版权，见 `firmware/README.md`）：驱动用 `request_firmware()` 取
 `zt9612_fw.bin` + `zt9612_settings.bin`；装到 `/lib/firmware/` 用 `scripts/install-firmware.sh`
-（自带 SHA-256 校验），缺这两个文件时 M1 装载失败。
+（自带 SHA-256 校验）。缺主固件时装载失败，缺配置块时驱动告警并继续，验收需备齐两份。
 
 **开发惯例：先在用户态把协议改动原型验证，再搬进内核** —— 反复把设备搞挂的代价远高于写原型。
 实验工具链（均在测试机上跑，经 `rsh.py` 调用）：A/B 臂 `tools/run_arm.sh`（等接口 → 关
@@ -67,7 +78,7 @@ M3 mac80211（文件内 `==== mac80211` 之后的区段）。
 - 心跳：每 5 秒发 `0x05c2` 的 `delayed_work`，否则固件看门狗复位、设备退回光盘模式。
 - `zt_disconnect()` 防死锁模式：先置 `z->alive=false` 拒绝一切 USB IO，再 `usb_poison_urb()`
   + 最多等 2 秒，超时故意泄漏实例而非 UAF。新增收尾代码沿用此模式，禁止 `usb_kill_urb()` 无界等待。
-- `zt9612.c` 里有历史乱码注释（双重编码），属已知问题，**不要整文件批量重编码**（会破坏合法中文注释）。
+- `zt9612.c` 的历史乱码注释已在 r47–r48 清理，**不要整文件批量重编码**（会破坏合法中文注释）。
 
 ## 实机纪律（会挂机的坑）
 
@@ -82,7 +93,7 @@ M3 mac80211（文件内 `==== mac80211` 之后的区段）。
    `authorized` 往返 / `xhci_hcd` unbind→bind / `usb_modeswitch -R` / D3cold 均已实测无效
    （旧的 `re/r40_recover.py` 阶梯对深挂死不再推荐）。重灌固件前必须断电复位（切模式、拔插或 S5 冷启动）。
 7. TX 实验必须带功能判据：`usb_bulk_msg` 完成得快 ≠ 帧发出去了。用 `tools/arp_oracle.py`
-   （仅开放网络有效）或 `ping -M do 1472`/DHCP。打流前用 `SO_BINDTODEVICE` 绑定接口并
+   （仅开放网络有效）或 `ping -I "$IFACE" -M do -s 1472 "$GW"`/DHCP。打流前用 `SO_BINDTODEVICE` 绑定接口并
    `ip route get` 复核（测试机有线/无线同网段，不绑定曾造成数周「35 倍差」误判）。
 
 ## 改动分级与模块参数
@@ -98,13 +109,14 @@ M3 mac80211（文件内 `==== mac80211` 之后的区段）。
 
 **公开树只有**：`driver/`（`zt9612.c` / `Makefile` / 不参与编译的 `zt9612_fw.c`）、`scripts/`、
 `install-driver.sh` / `uninstall-driver.sh` / `dkms-make.sh` / `dkms.conf`、`ci/`、`.github/`、
+`kmodlab.toml`、`kmodlab-firmware.toml`、`.vscode/tasks.json`、
 `README.md` / `INSTALL.md` / `TROUBLESHOOTING.md` / `PARAMETERS.md` / `CHANGELOG.md` /
 `CONTRIBUTING.md` / `FAQ.md` / `SECURITY.md` / `MAINTAINERS`、
-`AGENTS.md` / `CLAUDE.md`、`zt9612.conf`、`supported-device-IDs`、`firmware/`（仅占位 README）。
+`AGENTS.md`、`zt9612.conf`、`supported-device-IDs`、`firmware/`（仅占位 README）。
 
 **本地保留（已 gitignore，公开仓库不存在，但本地开发时要读）**：`docs/`（内部文档）、`re/`（逆向
 报告、抓包、用户态原型）、`tools/`（运维/实验脚本 + 明文凭据 `tools/ssh/pass.txt`）、
-`.workbuddy/`（任务卡模板）、`firmware_from_cd/`、`vendor-request.txt`。
+`re/templates/`（任务卡模板）、`firmware_from_cd/`、`vendor-request.txt`。
 
 - `docs/12-后续开发规范.md` —— **「以后怎么干活」的唯一入口**：任务分级与证据门槛、七步闭环、
   收口检查表。开工前读 §2/§3，收工前跑 §5。
@@ -123,6 +135,6 @@ M3 mac80211（文件内 `==== mac80211` 之后的区段）。
   一个提交只做一件事（可 bisect）；`git commit -s` 加 DCO 签名。AI 辅助加
   `Assisted-by: LLM <工具名>`，但 **AI 不得添加 `Signed-off-by`**（DCO 是法律声明）。
 - 分支从 `main` 拉（`fix/xxx`、`feat/xxx`）；涉及驱动行为变更必须附 dmesg 证据，未实机验证要写明。
-- 根目录 `CLAUDE.md` 是同一指导的 Claude Code 入口；改仓库约定时与本文件保持同步。
+- 仓库通用开发规则统一维护在根目录 `AGENTS.md`，个人工具配置保留在仓库外。
 - 实验本身走「七步闭环」（`docs/12` §3：立卡 → 前置核查 → 单变量 → 取证 → 收口/回滚 →
-  文档同步 → 归档），任务卡与记录模板在 `.workbuddy/templates/`；回滚条件必须**动手前**登记。
+  文档同步 → 归档），任务卡与记录模板在 `re/templates/`；回滚条件必须**动手前**登记。

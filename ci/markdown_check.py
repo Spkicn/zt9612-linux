@@ -29,7 +29,7 @@ import os
 import re
 import sys
 
-SKIP_DIRS = {".git", "re", "firmware_from_cd", ".workbuddy", "__pycache__", "node_modules"}
+SKIP_DIRS = {".git", "re", "firmware_from_cd", "__pycache__", "node_modules"}
 
 # 代码围栏（``` 或 ~~~）与行内代码（`...`，允许多个反引号成对）
 FENCE_RE = re.compile(r"^(\s*)(`{3,}|~{3,})")
