@@ -845,7 +845,7 @@ static void zt_heartbeat(struct zt_dev *z)
 	memcpy(pl + 12, stamp, slen);
 
 	if (!zt_send(z, T_IPC, pl, 8 + 4 + slen))
-		z->last_hb = jiffies;
+		WRITE_ONCE(z->last_hb, jiffies);
 }
 
 static void zt_hb_work(struct work_struct *w)
@@ -2400,7 +2400,11 @@ static int zt_tx_frame(struct zt_dev *z, const u8 *frame, u16 flen)
 	ret = usb_bulk_msg(z->udev, usb_sndbulkpipe(z->udev, (u8)tx_ep),
 			   buf, total, &sent, 1000);
 	if (ret) {
-		dev_warn(&z->intf->dev, "tx: bulk OUT 失败 (%d)\n", ret);
+		/* 心跳时间只反映主机侧发送结果。 */
+		dev_warn_ratelimited(&z->intf->dev,
+				     "tx: bulk OUT 失败 (%d) ep=%d sent=%d/%d scan=%d hb_age_ms=%u\n",
+				     ret, tx_ep, sent, total, READ_ONCE(z->scan_active),
+				     jiffies_to_msecs(jiffies - READ_ONCE(z->last_hb)));
 		return ret;
 	}
 	z->tx_frames++;
@@ -4425,7 +4429,7 @@ static int zt_probe(struct usb_interface *intf, const struct usb_device_id *id)
 		}
 	}
 
-	z->last_hb = jiffies;
+	WRITE_ONCE(z->last_hb, jiffies);
 	ret = zt_rx_start(z);
 	if (ret) {
 		dev_err(&intf->dev, "rx urb start failed: %d\n", ret);
