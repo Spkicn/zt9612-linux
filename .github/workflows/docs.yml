@@ -27,7 +27,7 @@ name: docs
 #     查不到 = 内部文档一致性（参数表 / 默认值 / CRLF / [Unreleased] / 行数引用），
 #     那要在本地完整工作区跑 `python tools/doc_lint.py`。
 #
-# 这些脚本都只用 Python 标准库（无第三方依赖），ubuntu-latest 自带的 python3 够用。
+# Python 脚本只用标准库。离线模拟测试另需 GCC，ubuntu-latest 已预装。
 # 本地在仓库根跑同样的命令即可复现：
 #   python ci/version_check.py -v
 #   python ci/emoji_check.py -v
@@ -45,6 +45,17 @@ permissions:
   contents: read
 
 jobs:
+  devtest:
+    name: M1 固件装载、IPC 自检与断连排查工具（无需网卡）
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 ci/test_fw_guard.py
+      - run: python3 ci/test_add_if_guard.py
+      - run: python3 ci/test_scan_probe_mode.py
+      - run: python3 ci/test_devtest.py -v
+      - run: python3 ci/test_issue1.py -v
+
   docs:
     name: docs (version + doc lint)
     runs-on: ubuntu-latest
