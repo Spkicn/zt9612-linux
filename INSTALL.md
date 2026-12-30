@@ -1,169 +1,162 @@
 # 安装与验收
 
-> 本文件是 [README.md](README.md) 的安装分册：准备固件 → 切换设备模式 → 编译安装 →
-> Secure Boot / MOK 签名 → 验收。驱动能做什么、性能如何、有哪些已知问题见 README。
+**简体中文** · [English](INSTALL.en.md)
 
-## 安装
+本页适用于 Linux 目标机上的 main 分支。首次安装请保留默认参数。
+如已出现断连，请先[保存内核日志](TROUBLESHOOTING.md#issue1)。记录源码提交号和本地改动，单看模块版本号无法区分未发布补丁。
 
-### 1. 准备固件
+## 1. 确认设备和内核
 
-固件版权属于厂商，本仓库不分发。请从自己网卡的配套驱动盘中取得
-（Windows 下运行 `auto_load.exe` 后，在安装目录中找 `zt9612_fw.bin` 与
-`zt9612_settings.bin`），或向厂商索取。取得后执行：
+在仓库根目录执行。以下命令以 Ubuntu 为例。
+
+```bash
+uname -r
+sudo apt install build-essential linux-headers-$(uname -r) usbutils usb-modeswitch mokutil openssl iw ethtool python3
+lsusb -d 350b:
+mokutil --sb-state
+```
+
+内核至少为 6.12。确认 USB ID 是 `350b:f179`（光盘模式）或 `350b:9612`（网卡模式）。
+其他型号见[设备清单](supported-device-IDs)。首次安装建议先取下网卡，等模块就绪再插入。
+若已有旧模块在运行，请安排重启，避免反复装卸。
+
+## 2. 准备固件和切换规则
+
+从网卡配套驱动盘的安装目录或厂商取得 `zt9612_fw.bin` 和 `zt9612_settings.bin`。
+如果光盘只有主固件和 INI，请先[准备配置块](firmware/README.md#只有主固件时如何准备配置块)。
+[固件说明](firmware/README.md)列出了文件大小和校验值。将下方路径换成两个文件所在的目录。
 
 ```bash
 sudo ./scripts/install-firmware.sh /path/to/firmware-dir
-```
-
-脚本会校验 SHA-256 后才安装。文件大小、哈希与来源说明见
-[firmware/README.md](firmware/README.md)。
-
-### 2. 切换设备模式
-
-设备出厂默认枚举为光驱，不是网卡。可以做一次性配置让插入时自动切换：
-
-```bash
 sudo ./scripts/setup-mode-switch.sh
 ```
 
-也可以手动切换一次：
+第一条命令校验 SHA-256 并将文件安装到 `/lib/firmware/`。第二条安装 udev 规则，
+插卡时自动从光盘模式切到网卡模式。规则只负责切换 USB 模式，驱动加载策略见下一节。
+主分支的驱动安装脚本只核验主固件，请先用上述固件安装脚本核对两份文件。若只想切换一次，可在模块加载后对 `350b:f179` 执行 `sudo ./scripts/switch-to-wifi-mode.sh`。
+
+## 3. 选择一种安装方式
+
+安装脚本最后会执行 `dmesg -C` 并尝试加载模块。请先保存需要的旧日志。
+它会重写 `/etc/modprobe.d/zt9612-blacklist.conf`，有自定义守卫的开发机请先备份，或用手动编译方式。
+
+### 普通安装
 
 ```bash
-sudo eject /dev/sr0
-sudo usb_modeswitch -K -W -v 350b -p f179
+sudo ./install-driver.sh
 ```
 
-切换后 `lsusb` 应显示 `350b:9612`。芯片 ROM 只在切换后的数秒内接受固件下载，
-因此切完应尽快加载驱动，这也是配置 udev 自动切换的原因。
+模块装到 `/lib/modules/$(uname -r)/extra/`。升级内核后需重新编译。
+开启 Secure Boot 且首次注册 MOK 时，脚本会在导入后退出。重启完成注册后再运行同一命令。
 
-### 3. 安装驱动
-
-```bash
-sudo ./install-driver.sh                     # 编译、按需签名、安装，并手动加载一次
-sudo ./install-driver.sh --dkms              # 通过 DKMS 安装，内核升级后自动重建
-sudo ./install-driver.sh --enable-autoload   # 允许插卡或开机自动加载，见「已知问题」
-```
-
-默认行为是安装模块到 `/lib/modules/$(uname -r)/extra/`，并写入
-`/etc/modprobe.d/zt9612-blacklist.conf`，内容是**一行 `blacklist zt9612`** ——
-它**只挡住插卡/开机的自动加载，不挡手动 `modprobe`**（`--enable-autoload` 会删掉这个文件）：
+### DKMS 安装
 
 ```bash
-sudo modprobe zt9612
-```
-
-> [!IMPORTANT]
-> **手工加过守卫的机器**上是另一种情况：守卫文件里除了 `blacklist` 还可能有
-> `install zt9612 /bin/true`。那种环境下 `sudo modprobe zt9612` 会**静默返回 0 且什么都不做**
-> （实测 2026-09-27，内核 7.0.0-34），必须用：
->
-> ```bash
-> sudo modprobe --ignore-install zt9612
-> ```
->
-> 手工加过守卫的机器上，`--enable-autoload` 会**整个删除**该 blacklist 文件（连同守卫）。
-
-也可以直接用 DKMS：
-
-```bash
-sudo dkms install .                          # add、build、install 一步完成
+# 主分支的安装、卸载脚本会加载含 Bash 数组并引用 kernelver 的 dkms.conf。
+sudo apt install dkms
+sudo env kernelver="$(uname -r)" bash ./install-driver.sh --dkms
 dkms status
-sudo dkms remove zt9612/0.3.2 --all
 ```
 
-手动编译的等价流程：
+DKMS 会在内核升级后自动重建模块，通常安装到 `updates/dkms/`。
+请在干净的公开源码目录中操作，避免将内部资料或签名私钥复制到 DKMS 源码树。
+使用 Secure Boot 时还需确认 DKMS 实际使用的签名密钥已注册。
+
+### 手动编译
 
 ```bash
-cd driver
-make                       # 生成 zt9612.ko
-make sign                  # Secure Boot 机器：用 MOK 密钥签名
-sudo make install          # 安装到 /lib/modules/$(uname -r)/extra/ 并 depmod
+make -C driver
+# 需要签名时，在安装前执行 make -C driver sign
+sudo make -C driver install
 sudo modprobe zt9612
 ```
 
-可用目标见 `make help`；可覆盖变量为 `KVER`、`KSRC`（或 `KERNEL_SRC`）、`JOBS`。
+`make -C driver help` 列出可用目标，可覆盖 `KVER`、`KSRC`（或 `KERNEL_SRC`）和 `JOBS`。
+手动安装不写入黑名单，开发机应事先配置守卫。请勿同时保留手动安装和 DKMS 的两份模块。
 
-### 4. Secure Boot 签名
+### 开机与插卡
 
-Secure Boot 打开时内核处于 `lockdown=integrity`，会拒绝未签名模块。有两种办法：
-在 BIOS 中关闭 Secure Boot，或生成 MOK 密钥并注册（一次性）：
+安装脚本默认写入 `blacklist zt9612`，阻止自动加载。重启后先执行 `sudo modprobe zt9612` 再插卡。
+若另有 `install zt9612 /bin/true` 守卫，普通命令可能返回成功却没有加载。此时使用
+`sudo modprobe --ignore-install zt9612`，并用 `lsmod` 确认。
 
-```bash
-cd driver
-openssl req -new -x509 -newkey rsa:2048 -keyout MOK.priv -outform DER -out MOK.der \
-    -nodes -days 36500 -subj "/CN=zt9612 module signing/"
-openssl x509 -inform DER -in MOK.der -out MOK.pem
-sudo mokutil --import MOK.der     # 设置一次性密码
-sudo reboot                       # 开机蓝屏界面选 Enroll MOK，输入该密码
-make sign
-```
+`--enable-autoload` 会删除整个黑名单文件，包括其中的自定义守卫。
+完整的开机自动加载流程仍待复验，开发期间请保留默认设置。
 
-`install-driver.sh` 检测到 Secure Boot 且没有密钥时，会引导完成上述步骤。
-`MOK.*` 已被 `.gitignore` 排除，不要提交。
+<a id="secure-boot"></a>
 
-**DKMS 已知坑**：dkms 3.0.11 即使配好了 `mok_signing_key` / `mok_certificate`，
-也**不会给压缩后的 `.ko.zst` 签名**，`modprobe` 会以 `Key was rejected by service` 失败。
-就地补签即可：
+## 4. Secure Boot 与 MOK
+
+若提示 `Key was rejected by service`，先检查 `mokutil --sb-state` 和 `modinfo -F signer zt9612`。
+普通安装可按脚本提示生成并导入 MOK。手动操作时，仅在没有现成密钥的情况下执行以下命令。
 
 ```bash
-KVER=$(uname -r); KO=/lib/modules/$KVER/updates/dkms/zt9612.ko.zst
-sudo zstd -d -f $KO -o /tmp/zt9612.ko
-sudo $KVER/build/scripts/sign-file sha256 MOK.priv MOK.pem /tmp/zt9612.ko   # 密钥路径按实际调整
-sudo zstd -f -q /tmp/zt9612.ko -o $KO
-sudo depmod -a && sudo modprobe zt9612
-modinfo -k $KVER zt9612 | grep signer      # 应显示已注册的签名者
+(
+    cd driver || exit 1
+    umask 077
+    openssl req -new -x509 -newkey rsa:2048 -keyout MOK.priv -outform DER -out MOK.der \
+        -nodes -days 36500 -subj "/CN=zt9612 module signing/"
+    openssl x509 -inform DER -in MOK.der -out MOK.pem
+    sudo mokutil --import MOK.der
+)
 ```
 
-补签后 `dkms status` 会提示 `WARNING! Diff between built and installed module!`，属预期现象；
-下一次 `dkms install` 会再次覆盖成未签名版本，需要重复这一步。
+保存工作后重启，在 MOK Manager 中选择 **Enroll MOK** 并输入一次性密码。
+回到 Linux 后用 `mokutil --test-key driver/MOK.der` 检查注册状态，再按所选方式签名安装。
+妥善保管私钥，不要将含密钥的源码目录复制到外部构建环境。
 
-## 验收
+### DKMS 补签
+
+在 DKMS 3.0.11 上曾遇到安装后的 `.ko.zst` 缺少签名。优先检查 DKMS 签名配置。
+若确认当前内核安装的是未签名的压缩模块，且已注册上述 MOK，可在仓库根目录执行一次补签。
 
 ```bash
-sudo dmesg -C
-sudo modprobe zt9612            # 约 7 秒，其中 MM_START 需等待约 6.5 秒
-sudo dmesg | tail -30
+(
+    set -e
+    kver=$(uname -r)
+    ko="/lib/modules/$kver/updates/dkms/zt9612.ko.zst"
+    tmp=$(mktemp -d)
+    trap 'rm -f "$tmp/zt9612.ko"; rmdir "$tmp"' EXIT
+    zstd -d "$ko" -o "$tmp/zt9612.ko"
+    "/lib/modules/$kver/build/scripts/sign-file" sha256 driver/MOK.priv driver/MOK.pem "$tmp/zt9612.ko"
+    sudo zstd -f -q "$tmp/zt9612.ko" -o "$ko"
+    sudo depmod -a
+    modinfo -F signer zt9612
+)
 ```
 
-正常输出如下（实测时间线）：
+需要 `zstd` 和当前内核的头文件。补签后 DKMS 可能提示构建和安装文件不同，重建后需再次检查签名。
 
-```
-zt9612 1-9:1.0: probing 350b:9612 (iface 0)
-zt9612 1-9:1.0:   ep 0x84 IN
-zt9612 1-9:1.0:   ep 0x05 OUT
-zt9612 1-9:1.0: hello ack: yes (try 1)
-zt9612 1-9:1.0:   wrote addr=0x61070000 len=219048 (449 blocks) cs=0x2d14
-zt9612 1-9:1.0:   wrote addr=0x210ce700 len=212 (1 blocks) cs=0x0001
-zt9612 1-9:1.0: RUN (1 sections)
-zt9612 1-9:1.0: boot notify: type=0x0100 len=16
-zt9612 1-9:1.0: firmware loaded
-zt9612 1-9:1.0: === IPC init sequence ===
-zt9612 1-9:1.0: fw 0x0101: status=0 mac=XX:XX:XX:XX:XX:XX
-zt9612 1-9:1.0: MM_START_REQ (rf init, waiting 约 6.5s)
-zt9612 1-9:1.0: MM_START_CFM received (firmware up)
-zt9612 1-9:1.0: MM_ADD_IF_CFM: status=0 inst_nbr=0
-zt9612 1-9:1.0: M1+M2 done: firmware running, /dev/zt9612 ready
-zt9612 1-9:1.0: mac80211 registered (M3.1) - wlan0 should appear
-zt9612 1-9:1.0 wlxXXXXXXXXXXXX: renamed from wlan0
-```
-
-> 上面的 MAC 与接口名已用 `XX` 隐去（驱动实际打印的是内核 `%pM` 格式的地址）。
-> 接口名是 systemd 按 MAC 生成的可预测名（`wlx` + 12 位十六进制），
-> 所以**不要**假设它叫 `wlan0`。
-
-再做 IPC 往返自测：
+## 5. 验收
 
 ```bash
+modinfo -n zt9612
+lsmod | grep zt9612
+```
+
+确认安装路径和加载状态后插入网卡。芯片只在切换后的短时间内接受固件。等待约 7 秒后检查以下各项。主分支自测直接收发 IPC，请在空闲时执行。
+
+```bash
+lsusb -d 350b:9612
+sudo dmesg | grep zt9612 | tail -30
 sudo python3 scripts/zt9612-devtest.py
-# 期望：往返成功 2/2（MM_VERSION_REQ 收到 CFM；厂商 0x0100 返回 MAC）
-sudo python3 scripts/zt9612-devtest.py --seconds 20    # 顺带检查心跳稳定性
+iw dev
 ```
 
-接口与无线验收：
+| 检查项 | 期望结果 |
+|---|---|
+| 固件与初始化 | 日志依次出现 `hello ack: yes`、`firmware loaded`、`MM_START_CFM received` 和 `M1+M2 done` |
+| IPC | `/dev/zt9612` 存在，空闲时运行自测，显示「往返成功 2/2」且退出码为 0。加 `--seconds 20` 时还应显示「稳定性：4/4」。[异常处理](TROUBLESHOOTING.md#ipc) |
+| 无线接口 | 用 `iw dev` 找到接口名，用 `ethtool -i 接口名` 确认 `driver: zt9612` |
+| 联网 | 用网络管理器连接 WPA2-PSK 网络，确认获得地址并完成[网关和外网测试](TROUBLESHOOTING.md#ping) |
+
+如果握手持续超时，请先[保存日志并恢复设备](TROUBLESHOOTING.md#recovery)。同一上电周期内不要反复下载固件。
+
+## 卸载
 
 ```bash
-IFACE=$(ls /sys/class/net | grep -E '^(wlx|wlan)' | head -1)
-iw dev ; iw phy "$(iw dev "$IFACE" info | awk '/wiphy/{print "phy"$2}')" info | head -40
-ethtool -i "$IFACE" | head -2                 # 期望 driver: zt9612
-sudo iw dev "$IFACE" scan | grep -c '^BSS'    # 期望 40 个以上（双频）
+sudo env kernelver="$(uname -r)" bash ./uninstall-driver.sh
 ```
+
+脚本尝试移除对应版本的 DKMS 注册、当前内核的模块文件和黑名单，默认保留运行中的模块至重启。
+固件和模式切换规则会保留。

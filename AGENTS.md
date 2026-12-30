@@ -1,7 +1,9 @@
 # AGENTS.md
 
+公开指南保留原中文文件名，英文版用同目录的 `*.en.md`，两版互链。命令、参数与验证范围同步更新，历史实验保留中文，英文变更记录提供摘要。
+
 ZT9612U（ZTOP / ACEV100，`350b:9612`）USB Wi-Fi 6 网卡的独立实现 Linux 驱动。
-**仓库文档、代码注释一律用中文，且一律不使用 emoji**（终端 / diff / 邮件里表现不一致，还会
+**公开指南提供中英文两版，代码注释和本地记录用中文，均不使用 emoji**（终端 / diff / 邮件里表现不一致，还会
 污染 `grep`；机检 `python ci/emoji_check.py`，已接入公开 CI，见 `.github/workflows/docs.yml`）。
 **markdown 里也不要裸用 `~`**：GitHub 会把单个 `~` 渲染成删除线（`3.7~4.7` 与 `7~13` 这种写法
 会让整段被划掉）；区间用 `–`，约数写「约 15 Mbit/s」，必须用时放进反引号（机检 `python ci/markdown_check.py`）。
@@ -100,7 +102,7 @@ M3 mac80211（文件内 `==== mac80211` 之后的区段）。
 `install-driver.sh` / `uninstall-driver.sh` / `dkms-make.sh` / `dkms.conf`、`ci/`、`.github/`、
 `README.md` / `INSTALL.md` / `TROUBLESHOOTING.md` / `PARAMETERS.md` / `CHANGELOG.md` /
 `CONTRIBUTING.md` / `FAQ.md` / `SECURITY.md` / `MAINTAINERS`、
-`AGENTS.md` / `CLAUDE.md`、`zt9612.conf`、`supported-device-IDs`、`firmware/`（仅占位 README）。
+`AGENTS.md` / `CLAUDE.md`、`zt9612.conf`、`supported-device-IDs`、`firmware/`（仅中英文 README）。
 
 **本地保留（已 gitignore，公开仓库不存在，但本地开发时要读）**：`docs/`（内部文档）、`re/`（逆向
 报告、抓包、用户态原型）、`tools/`（运维/实验脚本 + 明文凭据 `tools/ssh/pass.txt`）、

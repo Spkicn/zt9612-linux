@@ -1,4 +1,6 @@
-# Changelog
+# 变更记录
+
+**简体中文** · [English release summary](CHANGELOG.en.md)
 
 本文件记录所有值得注意的变更。格式参考 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/)，
 版本号遵循 [Semantic Versioning](https://semver.org/lang/zh-CN/)。
@@ -7,7 +9,9 @@
 
 ## [Unreleased]
 
-> 下一个里程碑的候选清单见下面的 Planned；公开侧路线图以本节与 README「路线图」为准。
+更新主分支的中英文指南。驱动和脚本未变。[Issue #1 的复测说明](TROUBLESHOOTING.md#issue1)区分主分支与实验性扫描恢复分支。
+
+> 下一个里程碑的候选清单见下面的 Planned；公开侧路线图以本节与 README「已知问题与路线图」为准。
 
 ## [Unreleased] r62（2026-10-08）：卸载路径的**工作项重排窗口**（已修，补丁待实机回归）
 
@@ -404,6 +408,8 @@
 > **2,367.8 次多单元 bulk/s 达 10 s 以上**（每 TID 序列号 161,894 步零间隙），
 > 而我们的多单元 bulk **每一次都触发固件断言 `macif.c:1019 scm_admin`**（chardev
 > `0x0600` 电报首次抓到全文）⇒ 这是**主机侧缺陷**，不是设备上限。见下节 r36–r37。
+
+<a id="r44"></a>
 
 ## [Unreleased] r44（2026-10-05）：**聚合拥塞预测落地** —— UDP 满压不再打死设备
 
@@ -1012,6 +1018,8 @@
   6.17 + 6.12/6.14/6.16 编译通过；**待实机 M1/M2/M3 回归后并入**（HT/VHT 早已是 opt-in 参数
   `ht_cap_enable`，默认关）
 - ~~清理驱动源码中历史遗留的乱码注释~~ → **已完成（r47/r48）**，复扫无乱码
+
+<a id="release-032"></a>
 
 ## [0.3.2] - 2026-09-27
 

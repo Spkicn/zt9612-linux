@@ -1,12 +1,14 @@
 # CLAUDE.md
 
+公开指南保留原中文文件名，英文版用同目录的 `*.en.md`，两版互链。命令、参数与验证范围同步更新，历史实验保留中文，英文变更记录提供摘要。
+
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## 项目概览
 
 ZT9612U（ZTOP / 兆通微 ACEV100）USB Wi-Fi 6 网卡的**独立实现** Linux 驱动（VID:PID `350b:9612`）。厂商没有公开发布 Linux 驱动；本驱动完全依据设备对外可观测的行为（USB 描述符、总线请求/响应序列）与公开的 CEVA RivieraWaves rwnx 消息框架知识编写。当前发布 **0.3.2**；`[Unreleased]` 的 v0.4 三大组件（固件站点会话 `sta_add_fmt=7`、WPA2 密钥路径 `key_en=2`、A-MPDU 聚合 `ampdu_en`）**均已实机走通，行为开关默认关，默认联网行为与 0.3.2 一致**。已实机验证：固件装载、IPC 初始化、双频扫描、关联、WPA2-PSK、DHCP、外网访问。**吞吐真值（r42–r44，端到端、对端接收侧逐字节核对）**：5 GHz 上传 **12.7–14.9 Mbit/s**、下载 **18.5–20.4 Mbit/s**、UDP 容量 15.0 Mbit/s；厂商**同口径**（经出口核对）13.37–18.21 ⇒ **同量级**（曾被引用的"95.3 Mbit/s / 差 26 倍"是**近端 sink 口径、不可比**，已退役）。聚合经 r40 修掉 `macif.c:1019` 断言、r42 在真实 TCP 下长跑 10,930 次零断言，但**不提速**；UDP 满压需 `agg_pred_us>0`（r44）。**主机侧七个提速杠杆已逐一证否** ⇒ 约 15 Mbit/s 是固件 TX 侧上限。设备挂死用 **S5 冷启动 + RTC 唤醒**远程复位（`docs/06` §2.4），**不必物理拔插**。状态结论迭代频繁，**引用前以 `CHANGELOG.md` `[Unreleased]` 顶部与 `README.md`「项目状态」为准**。
 
-项目文档以中文为主，本文件与所有公开文档保持一致使用中文。**全仓库禁止 emoji**（文档与代码注释都不允许；机检 `python ci/emoji_check.py`，公开 CI 每次 push 都跑），需要强调时用 `> [!WARNING]` 这类 alert 语法或文字。**markdown 里也不要裸用 `~`**（GitHub 把单个 `~` 渲染成删除线，区间用 `–`、约数写「约 N」；机检 `python ci/markdown_check.py`，Release 正文用同脚本单独查）。
+公开指南提供中英文两版，代码注释和本地记录用中文。**全仓库禁止 emoji**（文档与代码注释都不允许；机检 `python ci/emoji_check.py`，公开 CI 每次 push 都跑），需要强调时用 `> [!WARNING]` 这类 alert 语法或文字。**markdown 里也不要裸用 `~`**（GitHub 把单个 `~` 渲染成删除线，区间用 `–`、约数写「约 N」；机检 `python ci/markdown_check.py`，Release 正文用同脚本单独查）。
 
 ## 常用命令
 
@@ -92,7 +94,7 @@ python tools/rsh.py --put <本地> <远端>    # 上传文件
 
 驱动由 `.gitignore` 严格切分：**公开的只有驱动源码、构建/安装脚本与开源规范文档**。
 
-- **公开**：`driver/`（`zt9612.c`/`Makefile`/`zt9612_fw.c`）、`scripts/`、`install-driver.sh`、`uninstall-driver.sh`、`dkms-make.sh`、`dkms.conf`、`README.md`、`INSTALL.md`、`TROUBLESHOOTING.md`、`PARAMETERS.md`、`CONTRIBUTING.md`、`CHANGELOG.md`、`FAQ.md`、`AGENTS.md`、`CLAUDE.md`、`zt9612.conf`、`supported-device-IDs`、`ci/`、`.github/`（`firmware/` 目录只有占位 README，二进制由用户自备）
+- **公开**：`driver/`（`zt9612.c`/`Makefile`/`zt9612_fw.c`）、`scripts/`、`install-driver.sh`、`uninstall-driver.sh`、`dkms-make.sh`、`dkms.conf`、`README.md`、`INSTALL.md`、`TROUBLESHOOTING.md`、`PARAMETERS.md`、`CONTRIBUTING.md`、`CHANGELOG.md`、`FAQ.md`、`AGENTS.md`、`CLAUDE.md`、`zt9612.conf`、`supported-device-IDs`、`ci/`、`.github/`（`firmware/` 目录只有中英文 README，二进制由用户自备）
 - **本地保留（已 gitignore，公开仓库不含）**：`docs/`（内部交接文档，含测试机信息/凭据）、`re/`（逆向报告、抓包、用户态原型）、`tools/`（运维脚本 + 明文凭据 `ssh/pass.txt`）、`firmware_from_cd/`、`vendor-request.txt`、`.workbuddy/`
 
 提交前做脱敏检查（`docs/07` §8）：`git grep` 查凭据、测试机 IP、真实 MAC / 接口名 / SSID。**厂商固件、抓包、反编译产物、密钥、凭据一律不入库。**

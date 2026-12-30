@@ -1,107 +1,126 @@
-# 已知问题与故障处置
+# 故障排查与恢复
 
-> 本文件是 [README.md](README.md) 的故障分册：完整已知问题清单、设备挂死后的恢复步骤，
-> 以及"遇到问题去哪里问"。日常安装见 [INSTALL.md](INSTALL.md)。
+**简体中文** · [English](TROUBLESHOOTING.en.md)
 
-## 已知问题
-
-- **上传吞吐上限约 15 Mbit/s，主机侧无法再提**：端到端实测见「项目状态」；UDP（无拥塞
-  控制）容量上限 **15.0 Mbit/s**，TCP 已达其 94% ⇒ 瓶颈不是 TCP 拥塞退避。同一张卡的
-  下载为 18.5–20.4 Mbit/s ⇒ **上限在固件 TX 侧，不是链路容量**。主机侧七个杠杆已逐一
-  证否（描述符速率字 / 速率消息 / `MM_STA_ADD_REQ` 的 RC 块 / A-MPDU 打包 / 换更强 AP /
-  声明 HT40 / A-MSDU），速率由固件内部 ARRM 决定，而该模块不在 219 KB 镜像内 ——
-  再往上需要厂商固件文档、第二个固件段，或一台支持 A-MSDU 的 AP。
-- **聚合默认关闭；UDP 无流控满压会打死设备，需同时开 `agg_pred_us>0`**：`ampdu_en=0` 是
-  默认值。打开后（须同时 `ht_cap_enable=1`，且 `agg_min_len=1549` 与 `agg_stop` 一起用）
-  在真实 TCP 负载下可长跑（连续 10,930 次聚合传输零断言、USB 设备号不变，真正的变量是
-  **有无背压**），但**不带来吞吐增益**（12.5 vs 单帧 14.15 Mbit/s）；UDP 无流控持续满压
-  仍会断言并 USB 重枚举 ⇒ 必须开拥塞预测（r44 A/B：不开 = USB 重枚举死亡；开 = 存活零
-  bulk 失败）。
-- **设备挂死后的唯一可靠复位 = 冷启动（S5 冷关机 + RTC 唤醒），不是热重启**：出现 `-110`、
-  `can't set config #1`、`Entity not found`，或 `dmesg` 反复 `hello ack timeout` /
-  `firmware boot failed: -110`，就表示芯片已挂死。热 `systemctl reboot` 不断 USB VBUS，
-  芯片 ROM 的秒级固件接收窗口不会重开，之后任何 `insmod` 都会失败。已逐一实测无效：
-  端口 `disable` 往返（仅逻辑重枚举）、设备级/驱动级 unbind-bind、`USBDEVFS_RESET`、
-  `authorized` 往返、`xhci_hcd` unbind→bind、`usb_modeswitch -R`、D3cold。
-
-  ```bash
-  sudo rtcwake -m no -s 180      # 设唤醒闹钟
-  sudo systemctl poweroff        # 等 ping 100% 丢包 = 真的断电
-  # RTC 自动唤醒后，udev 规则会紧跟枚举自动加载驱动（本机 WoL 在 S5 下无效）
-  ```
-
-  改代码后必须把新 `.ko` 装进 `/lib/modules/$(uname -r)/extra/`，并 **移走 DKMS 的
-  `updates/dkms/zt9612.ko.zst`**（`updates/` 优先级更高，否则加载的是旧代码）。详见
-  [FAQ.md](FAQ.md)。
-
-- **反复 `rmmod` / `insmod` 会泄漏实例**：卸载时设备不应答在途 bulk-IN，驱动按设计
-  "宁可泄漏也不 UAF"。实测 12 次卸载里 11 次如此。**换模块优先重启机器。**
-- **默认不自动加载**：`install-driver.sh` 默认写 `blacklist zt9612`。原因是历史上
-  "开机自动加载"曾导致机器失联（根因是漏设 wiphy 父设备，已在 v0.2.0 修复），
-  但**"插卡 + 开机自动加载"这条完整路径还没有重新复验过**。确认可用后加
-  `--enable-autoload` 即可。
-- **做 TX 实验必须带功能判据**：`usb_bulk_msg` 完成得快**不等于**帧发出去了。用
-  `ping -M do 1472`、DHCP，或"在开放网络上发 ARP 看网关是否应答"这类 A 级判据。
-  注意**未加密的裸帧判据在 WPA/WPA2 链路上无效**：那些帧会被 AP 直接丢弃，而同一链路上的
-  普通 `ping` 与 ARP 一切正常 —— 本项目在这里踩过坑（`ZT_IOC_TXRAW` 恒判"没发出"）。
-- **运行期改 MTU 会让接口短暂失去关联**（丢 1–2 个 `ping`，NetworkManager 会重配）；
-  请勿在运行期反复改。
-- **设备可能自行回到光盘模式**：固件看门狗复位（主机超过 5 秒没有发心跳）。内核驱动用
-  `delayed_work` 每 5 秒发一次；自写用户态脚本需要自己维持心跳。
-- **WPA2-Enterprise（802.1X）未验证**：实验环境没有 802.1X AP。
-- 驱动源码中部分中文注释在早期编辑中损坏成乱码，不影响编译，待清理。
-- 0.x 阶段的接口（模块参数、`/dev` 协议）可能变化。
-
-已修复的历史问题（过程与数据见 [CHANGELOG.md](CHANGELOG.md)）：RX 缓冲过小导致下载停滞、
-5 GHz 扫描 band 标志错误导致 5 GHz 完全不可用、TX 帧长上限导致上传不可用、
-`max_mtu` 曾被设成 900 的弯路、开机自动加载的空指针崩溃。
-
-## 遇到问题去哪里问
-
-**遇到问题去哪里问**：先查 [FAQ.md](FAQ.md)；仍未解决就到
-[Issues](https://github.com/Spkicn/zt9612-linux/issues) 反馈，请附 `lsusb -d 350b:`、`uname -a`
-与 `dmesg` 全段（模板见 [.github/ISSUE_TEMPLATE/bug_report.md](.github/ISSUE_TEMPLATE/bug_report.md)）。
-无线网卡驱动的问题几乎都能从这三样里看出来；缺信息时只能来回问，效率很低。
-
-不想一条条敲就把这些交给脚本收集：
+在 Linux 目标机的仓库根目录执行以下命令，先保存日志再排障。
 
 ```bash
-sudo ./scripts/collect-debug-info.sh        # 生成 zt9612-debug-<时间戳>.txt，直接附到 issue
+sudo ./scripts/collect-debug-info.sh
 ```
 
-它只读、不改配置，收集系统/设备/模块/固件校验/参数/接口/dmesg 共十来项。**贴之前自己过一遍**：
-`dmesg`、`ip`、`iw` 的输出里可能有真实 MAC、SSID 与主机名。
+脚本只读系统状态，在当前目录生成 `zt9612-debug-<时间戳>.txt`，含最近 200 行内核日志。
+安装脚本会清空内核日志，排查时请勿先重装。
 
-## 自己先判一遍：排障包判读表
+## 按现象定位
 
-拿到上面那份报告后，**按下面这张表先自己定位一次**（维护者也是按同一套规则看的）：
+| 现象或报告内容 | 下一步 |
+|---|---|
+| USB 设备段没有 `350b:` | 用 `lsusb` 检查连接、USB 口和设备型号 |
+| 只有 `350b:f179` | 当前为光盘模式。按[安装指南](INSTALL.md)准备固件和切换规则，先确认模块已加载 |
+| 固件校验报 `No such file` 或哈希不符 | 对照[固件清单](firmware/README.md)检查两个文件，重新运行 `scripts/install-firmware.sh` |
+| `Key was rejected by service` | 检查 `mokutil --sb-state` 和 `modinfo -F signer zt9612`，按[签名说明](INSTALL.md#secure-boot)处理 |
+| `modprobe` 返回成功，但 `lsmod` 没有 `zt9612` | 检查是否有 `install zt9612 /bin/true` 守卫。开发机确认要加载时用 `sudo modprobe --ignore-install zt9612` |
+| 重编后仍加载旧代码 | 用 `modinfo -n zt9612`、`dkms status` 核对 `extra/` 与 `updates/dkms/`。只保留一种安装方式，重启切换模块 |
+| 持续出现 `hello ack timeout`、`can't set config #1`、`-110` 或 `Entity not found` | 检查是否错过固件装载窗口。多次超时后停止尝试，按[冷启动步骤](#recovery)恢复 |
+| 日志中出现 `assert`、`macif.c` 或 `scm_admin` | 保存完整日志和参数，断电恢复后用默认参数复测。尤其检查聚合和站点会话是否关闭 |
+| 已有 `M1+M2 done`，但无法联网 | 检查 `/dev/zt9612` 和 IPC 自测，再用 `iw dev` 和 `ethtool -i 接口名` 确认接口，检查关联、密钥和 DHCP |
+| `WARNING:`、`BUG:`、`Oops`、`Call Trace` | 保存异常前后至少 20 行日志和复现步骤，停止重复装卸 |
+| 内核日志为空或权限不足 | 用 `sudo` 重新采集，检查 `sudo dmesg` 是否可读 |
 
-| 你看到什么 | 说明什么 | 下一步 |
-|---|---|---|
-| `固件校验` 段出现 `No such file` | 固件没装或路径不对 —— 这是 M1 装载失败最常见的原因 | 用 `scripts/install-firmware.sh` 安装两个固件（自带 SHA-256 校验） |
-| `USB 设备` 段是 `(没有 350b: 设备)` | 设备可能退回了**光盘模式**（`350b:f179`）或没插好 | `lsusb -d 350b:` 复核；退回光盘模式时先断电复位 |
-| dmesg 里有 `hello ack timeout` | 设备没进入固件下载态（握手超时） | **S5 冷启动 + RTC 唤醒**（见下） |
-| dmesg 里有 `-110` / `Entity not found` | USB 传输失败，设备已挂死 | 同上；**不要**反复 unbind-bind 或 `USBDEVFS_RESET`（实测无效） |
-| dmesg 里有 `assert`（`macif.c` / `scm_admin`） | **固件断言**：进了已知致命区（短单元或描述符形态不符） | 先把实验开关全关（`ampdu_en=0`、`sta_add_en=0`、`key_en=2`、`agg_pred_us=0`）复现；仍断言请附**完整** dmesg |
-| dmesg 里有 `WARNING:` / `BUG:` / `Oops` / `Call Trace` | 内核侧异常（可能是驱动，也可能在 USB/内核层） | 附该行**前后各 20 行**与复现步骤；这是我们最优先处理的一类 |
-| dmesg 里读到 `=== init done, firmware running ===` 且 `接口状态` 有 `wlan0` | 驱动侧到这一步是**正常**的 | 问题更可能在关联/密钥/NetworkManager 侧，先查 [FAQ.md](FAQ.md) |
-| `dmesg` 段是 `(读不到 dmesg…)` | 权限不足，证据没采到 | 用 root 重跑一次收集脚本 |
+<a id="issue1"></a>
 
-**挂死的唯一可靠复位**是 **S5 冷启动 + RTC 唤醒**（`rtcwake -m no -s 180` + `systemctl poweroff`），
-热重启无效、也不必物理拔插；细节见 [README.md](README.md)「已知问题」与内部文档 `docs/06`。
+## 后台扫描后掉线或 USB 循环重连
 
-## 稳定性怎么测（建议一起报这三个数）
-
-本项目的公开状态里目前只有**吞吐**，但日常使用更关心**丢包与延迟**。这两样**不需要厂商资料**就能测，
-而且能区分"慢"和"不稳"——请按同一口径测、把三个数一起报上来：
+[Issue #1](https://github.com/Spkicn/zt9612-linux/issues/1) 同时收到了扫描后失去关联和 USB 反复重枚举的反馈。
+下面的命令从本次启动的日志中筛选关键行。请用新的文件名，避免覆盖之前的记录。
 
 ```bash
-# 1) 到网关（20 个包就够看出异常；稳态观察用 -c 300）
-ping -I wlan0 -c 100 "$(ip route show default | awk '{print $3; exit}')"
-# 2) 到公网（同上；两者差别大 ⇒ 问题在无线段而不是出口）
-ping -I wlan0 -c 100 223.5.5.5
-# 3) 报告里请连同：内核版本（uname -r）、频段与信道（iw dev wlan0 link）、距离与环境
+sudo dmesg --time-format=raw > zt9612-kernel.log
+grep -E 'zt9612|USB disconnect|idVendor=350b' zt9612-kernel.log
 ```
 
-看三件事：**丢包率**（应接近 0）、**平均延迟**、**mdev/jitter**（波动大说明链路不稳，
-即使吞吐数字好看也不适合视频/通话）。把这三点塞进 issue，我们就能判断是驱动、固件还是环境问题。
+按**同一端口**查找首次异常及其前后各约 30 秒的事件。日志可能已滚动。原始文件只留在本机，提交前先脱敏。
+
+| 首次异常前后的顺序 | 如何判断 |
+|---|---|
+| `hello ack: yes` 后出现 `bulk OUT failed (-110)` 和 `firmware boot failed: -110` | ROM 已应答，但固件启动失败。保存日志后断电恢复。虚拟机还需确认客户机确实看到 `350b:9612` |
+| `assoc=1`，扫描后出现 `assoc=0`，USB 仍在 | 记录 `scan: 开始`、`scan: 结束`、切频是否缺确认，以及 `iw dev 接口名 station dump` 中信标和收包变化。单条关联状态不足以认定掉线 |
+| `tx: bulk OUT 失败` 后出现 `USB disconnect` 和重新枚举 | 停止测试，保留首次错误码（如 `-110` 或 `-71`）和 USB ID 出现顺序。开机时光盘模式切到网卡模式也可能发生断开 |
+
+若出现 `no settings firmware, skipping`，请核对[两份固件](firmware/README.md)。
+USB 循环断连原因仍待查。工作信道收到确认也不能证明收包已经恢复。
+
+**仅限测试分支**。main 没有 `scan_restore` 参数和事件摘要工具。需要对照时请使用[测试分支的代码和说明](https://github.com/Spkicn/zt9612-linux/blob/49f2a1a05532d49bcd923e1b06c6af4b127d2cc0/TROUBLESHOOTING.md#issue1)。
+在独立测试机上保持内核、固件和接入点一致，分别冷启动测试关闭和开启恢复的情况。稳定时至少观察 120 秒，覆盖三次扫描并进行[绑定接口的测试](#ping)。首次超时、掉线或出现内核告警即停止。
+
+<a id="ipc"></a>
+
+## IPC 自测
+
+主分支脚本会立即读写 `/dev/zt9612`。请在扫描、关联前的空闲状态运行，避免其他程序同时读取该节点。
+
+```bash
+sudo python3 scripts/zt9612-devtest.py --seconds 20
+```
+
+基础检查应显示「往返成功 2/2」，延长测试还应显示「稳定性：4/4」。退出码只反映基础检查，需另看延长测试的计数。
+若超时请保存错误与内核日志，避免循环重试。分享前隐去 MAC 和应答载荷。联网仍需单独验证。
+
+<a id="recovery"></a>
+
+## 设备挂死后如何恢复
+
+切到网卡模式后，芯片 ROM 只在短时间内接受固件。重复下载或固件断言可能让设备失去响应。
+如果正常运行后又变回光盘模式，还应检查每 5 秒一次的固件心跳是否中断。
+
+> [!WARNING]
+> 不要反复执行 `rmmod` 和 `insmod`，这曾导致整机失联。换模块请重启。
+> 若设备已经挂死，热重启、USB 逻辑复位和重新绑定驱动在测试机上均未能恢复。
+
+测试机验证过的远程恢复方式是 **S5 关机使 USB 供电断开，再由 RTC 唤醒**。
+不同主板的待机供电和唤醒支持各异。以下命令会关闭整台机器，请先保存工作，
+确认主板支持从 S5 唤醒并具备备用开机手段。成功设置闹钟后才会关机。
+
+```bash
+sudo rtcwake -m no -s 180 && sudo systemctl poweroff
+```
+
+唤醒后按[安装指南](INSTALL.md)检查加载状态。默认黑名单仍会阻止模块自动加载。
+若主板在 S5 仍给 USB 供电，可在现场拔下网卡，待模块准备好后重新插入。
+
+<a id="ping"></a>
+
+## 已连接但速度慢或不稳定
+
+先用 `iw dev` 和 `ethtool -i 接口名` 确认无线接口。将下方 `IFACE` 替换为实际名称。
+若没有该接口的默认网关，请先检查 DHCP 和路由。多网卡同网段时尤其要核对出口。
+
+```bash
+IFACE=实际无线接口名
+iw dev "$IFACE" link
+ip -4 -br addr show dev "$IFACE"
+GW=$(ip -4 route show default dev "$IFACE" | awk '/via/ {print $3; exit}')
+if [ -n "$GW" ]; then
+    ip route get "$GW" oif "$IFACE"
+    ping -I "$IFACE" -c 20 "$GW"
+    ping -I "$IFACE" -M do -s 1472 -c 5 "$GW"
+fi
+ip route get 223.5.5.5 oif "$IFACE"
+ping -I "$IFACE" -c 20 223.5.5.5
+```
+
+- 比较网关和公网的丢包率、平均延迟和波动。只有公网异常时，检查上游网络和对端是否允许 ICMP。
+  1472 字节载荷测试以 IPv4、MTU 1500 为前提。运行时修改 MTU 可能短暂断开关联。
+- `iw link` 的发送速率和 USB 传输耗时不能代表实际吞吐。参考[端到端实测](README.md#实测性能)，
+  厂商近端接收程序读到的 95.3 Mbit/s 与该测试口径不同。
+- 日常使用建议保留 `ampdu_en=0`。启用聚合后，UDP 持续满载可能触发固件断言和 USB 重新枚举。
+  r44 的对照实验中启用拥塞预测后未复现，测试条件和风险见[模块参数](PARAMETERS.md)。
+
+建议同时记录网关和公网的丢包率、平均延迟与 `mdev` 抖动，并注明内核、频段、信道、距离和环境。
+若固件断言，请在恢复供电后先确认 `ampdu_en=0`、`sta_add_en=0`、`key_en=2` 和 `agg_pred_us=0`。
+
+## 提交问题
+
+请先删除日志中的 MAC、SSID、接口名、主机名、IP 和凭据，再按[问题模板](.github/ISSUE_TEMPLATE/bug_report.md)
+提交到 [Issues](https://github.com/Spkicn/zt9612-linux/issues)。附上内核版本、安装方式、
+复现步骤和相关日志。不要上传固件、密钥或原始抓包。安全问题请[私下报告](SECURITY.md)。

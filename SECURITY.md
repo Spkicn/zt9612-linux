@@ -1,5 +1,7 @@
 # 安全政策（Security Policy）
 
+**简体中文** · [English](SECURITY.en.md)
+
 ## 威胁模型（先说边界）
 
 本驱动跑在内核里，**USB 设备被视为"半可信输入"**：设备的描述符、消息与响应长度都由设备给出，
@@ -26,32 +28,20 @@
 以及你建议的修复方向。我们会在确认后于 CHANGELOG 与 release note 里致谢
 （除非你希望匿名）。
 
-## 已知的"非安全问题"
+## 常见运行问题
 
-下面这些是**已记录的已知问题**，不是安全漏洞，请走普通 issue：
+外部模块引起的 `taints kernel`（`O` 标记）、Secure Boot 拒绝未签名模块，以及固件握手超时，
+通常可以先查[安装指南](INSTALL.md)和[故障处置](TROUBLESHOOTING.md)。如果怀疑涉及安全影响，请使用私密渠道。
 
-| 现象 | 说明 |
-|---|---|
-| `dmesg` 出现 `taints kernel`、`/proc/sys/kernel/tainted` 非 0 | 外部模块加载的正常结果（`O` 标记），见 README |
-| 加载/卸载驱动后整机"能 ping 不能 SSH" | 已知的稳定性问题与规避方法见 README「已知问题」 |
-| 芯片挂死（`-110`）只能物理拔插 | 已知的硬件/固件行为 |
-| Secure Boot 下未签名模块被拒 | 预期行为，需注册 MOK，见 README |
+## 待合并的修复
 
-## 已定位并加固的项（需要异常/恶意设备才能触发）
+下表列出独立分支上的补丁。它们均已通过编译，合并前仍需实机回归。
+具体发现及验证记录见[变更记录](CHANGELOG.md#unreleased)中的 r60–r62。
 
-| 项 | 状态 |
-|---|---|
-| **设备响应的载荷长度写穿调用方缓冲**：`zt_cmd()` / `zt_cmd_fifo_resp()` 原来只按"收到的帧长 − 16"截断，**不检查调用方缓冲容量**（最小为 `resp[4]`），而设备可给到 2032 字节 ⇒ 异常/恶意设备可向内核栈写入设备可控数据（约 2 KB 上界） | **已定位并做成补丁**：`fix/cfm-resp-cap` 分支（按 `ZT_CFM_MAX_RESP` 截断 + 超长告警，6 个调用点缓冲统一）。**两套独立编译验证已过**：①目标机（Ubuntu 24.04 / kernel 7.0.0-34）与同文件未加固版本对比 —— 0 error、告警与 checkpatch CHECK 数**逐项相同**；②CI 内核矩阵 —— `6.17`（阻塞作业）+ `6.12/6.14/6.16` + `22.04` **全部 success**。**按 L2 规则，还需实机 M1/M2 + M3 回归后才并入 main** |
-| **聚合 TX 错误路径的双重释放**：`zt_tx_agg_send()` 拥有整批 skb，但循环内已释放的条目仍留在 `skb[]` 里，bulk OUT 失败时又对 `skb[0..n-1]` 整批释放 ⇒ 同一条 skb **被释放两次**。设备可触发：让 bulk OUT 端点失败/停顿，单帧发送与聚合传输会一起失败 | **已定位并做成补丁**：`fix/agg-double-free` 分支（循环内释放后置空 + 两处整批释放跳过空项，纯新增 15 行）。**真机基线对比**：编译 0 error、告警与 checkpatch（`0 errors / 26 warnings / 315 checks`）**逐项相同**；**CI 内核矩阵** `6.17` 阻塞 + `6.12/6.14/6.16` + `22.04` 全 success。**同需实机 M1/M2 + M3 回归后才并入 main** |
+| 范围 | 分支 | 待验证内容 |
+|---|---|---|
+| IPC 响应长度 | `fix/cfm-resp-cap` | 初始化和 IPC 往返 |
+| 聚合错误路径的重复释放 | `fix/agg-double-free` | 关联和数据传输 |
+| 拔卡时工作项重新排队 | `fix/teardown-work-rearm` | 拔卡和清理 |
 
-| **装卸路径的工作项重排窗口**：`zt_disconnect()` 先 `cancel_work_sync()`、后 `ieee80211_unregister_hw()`；这期间 `.wake_tx_queue` 与 `hw_scan` **不看 `alive`**，能把 `tx_work`/`scan_work` 重新排上，排上后不会再被取消 ⇒ 可能在 `kfree(z)` 之后执行（**use-after-free**）。设备掉出总线即可触发 | **已定位并做成补丁**：`fix/teardown-work-rearm` 分支（unregister **之后**再取消两个 work + 补一次队列清理，新增 12 行；D9 顺序不变）。**真机基线对比**：编译 0 error、告警与 checkpatch（`0 errors / 26 warnings / 315 checks`）**逐项相同**。**合并前需实机拔插一次 + M1/M2 + M3 回归**（卸载路径正是改动处） |
-
-分析细节（本地保留）：`re/REPORT_INPUT_HARDENING.md`。
-
-## 供应链注意事项
-
-- 仓库**不包含**厂商固件、Windows 驱动或任何二进制 blob；固件请从你自己设备的
-  配套材料取得，并用 `scripts/install-firmware.sh` 校验 SHA-256
-- 模块签名私钥（`MOK.priv` 等）只应存在于本机，已被 `.gitignore` 排除；
-  泄露私钥等于允许他人给内核签名，**发现泄露请立即吊销并重新生成**
-- 如果你在仓库里发现了被误提交的密钥/凭据，请按上面的渠道私密报告
+上述三项均需完成固件、IPC 和 mac80211 实机回归。无设备的虚拟机加载测试不覆盖这些路径。
