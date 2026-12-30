@@ -11,11 +11,16 @@ assignees: ''
 dmesg 与 lsusb 里看出来；信息缺失时只能来回问，效率很低。
 -->
 
+可用 `sudo ./scripts/collect-debug-info.sh` 采集实机信息。请先隐去 MAC、SSID、接口名、
+主机名、IP 和凭据。若仅在 KmodLab 中复现，请填写目标内核、命令、失败阶段和日志摘要，
+跳过实机专用项。安全问题请按 SECURITY.md 私下报告。
+
 ## 1. 硬件与系统
 
 - 网卡型号 / 外壳丝印：
 - `lsusb | grep -i 350b` 的输出：
-- `uname -a`：
+- 内核版本和架构（`uname -rm`）：
+- 驱动版本、源码提交号和本地改动：
 - 发行版与版本：
 - Secure Boot 状态（`mokutil --sb-state`）：
 
@@ -42,19 +47,24 @@ ls -l /dev/zt9612
 cat /proc/sys/kernel/tainted      # 外部模块加载后非 0 是正常的
 ```
 
-## 4. dmesg（关键部分）
+## 4. 首次异常前后的脱敏记录
+
+掉线或反复重连时，先从仓库根目录运行下面的只读命令。请核对摘要后粘贴，原始日志留在本地。
+若脚本不可用，请手动摘录首次异常前后各约 30 秒的脱敏事件。
 
 ```bash
-sudo dmesg -C
-sudo modprobe zt9612      # 或 sudo insmod ...
-sudo dmesg | tail -60
+sudo dmesg --time-format=raw | python3 scripts/zt9612-events.py
 ```
 
 ```
-（把 dmesg 贴在这里）
+（把脱敏摘要贴在这里）
 ```
 
 ## 5. 现象描述
+
+- 首次异常发生在固件装载、扫描还是联网传输期间：
+- 同一端口是否出现 USB 断开和重新枚举，先后顺序如何：
+- 若测试扫描恢复，填写 `scan_restore` 回读值、扫描次数、信标和收包变化：
 
 - 期望发生什么：
 - 实际发生什么：
@@ -65,7 +75,7 @@ sudo dmesg | tail -60
 
 - [ ] 物理拔插网卡（拔下等 10 秒）
 - [ ] 重启机器
-- [ ] 重新切模式（`sudo eject /dev/sr0`）
+- [ ] 重新切模式（`sudo ./scripts/switch-to-wifi-mode.sh`）
 - [ ] 换了另一个 USB 口 / 换了根线
 - [ ] 关闭 Secure Boot 或完成 MOK 注册
 

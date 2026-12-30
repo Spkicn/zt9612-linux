@@ -1,46 +1,142 @@
 # 贡献指南
 
-本仓库是一个尚未完成的实验性 Linux 无线网卡驱动。欢迎以各种方式参与，但请先读完本页，
-尤其是「硬件相关纪律」与「不要提交的内容」两节。
-
 ## 1. 可以参与的工作
 
-| 优先级 | 事项 | 说明 |
-|---|---|---|
-| 高 | 实机测试并回贴 dmesg | 不同主板、不同内核上的加载结果最有价值，失败的结果同样有价值 |
-| 高 | **厂商渠道** | 官方 Linux 驱动包，或**含 RAM 段代码的完整固件包** —— 现有 219 KB 镜像里没有速率控制代码。**A-MPDU 的组帧与推送已经解决**（见下），现在要打开的是**固件如何选空口速率**（内部 ARRM/调度状态机），所以完整固件或官方源码是最直接的资料 |
-| 高 | **支持 A-MSDU 的 AP** | 厂商抓包里有 640 条"单单元 6136 字节"的 A-MSDU（可绕开多单元限制的大单帧），但实测的两个 AP（mesh AP 与手机热点）都回 `amsdu=0` ⇒ 这条路线**被对端卡住**，一台声明支持 A-MSDU 的 AP 就能重开 |
-| 中 | **固件选速机制的证据** | 主机侧七个杠杆已逐一证否（描述符速率字 / 速率消息 / `MM_STA_ADD_REQ` 的 RC 块 / A-MPDU 打包 / 换更强 AP / HT40 / A-MSDU）。任何能说明固件**按什么选速率**的材料（厂商驱动抓包中的速率相关消息、固件符号表、厂商文档）都直接推动 |
-| ~~中~~ | ~~设备收帧上限约 1030 字节的成因~~ **已定案，无需再查** | 该阈值是**驱动 TX 侧**的帧长上限（0.3.2 已修，统一到 `ZT_TX_BUF_SIZE`）；接收侧完全正常（下载采样 14095 帧里 98.9% 都 >1030 字节） |
-| 中 | RX 描述符里的速率字段 | USB 层抓包没有 radiotap 真值，目前宁缺勿猜 |
-| 低 | 文档与脚本的修正 | 拼写、失效链接、兼容性提示 |
-| 低 | 代码清理 | 例如 `driver/zt9612.c` 中损坏的中文注释，必须与实机编译一起做 |
+后续开发以社区贡献为主。即使没有补丁，也可以在 [Issue #1](https://github.com/Spkicn/zt9612-linux/issues/1)
+补充一次有明确测试条件的成功或失败记录。遇到设备失联，请先停测并保存日志。
 
-> 已定案、不必再投入的方向：**主机侧影响发射速率**。v0.3 已查明速率由固件内的 ARRM 模块自主决定
-> （描述符无速率字段、厂商驱动从不发速率消息、速率掩码无效）⇒ **主机无法影响发射速率**；
-> 补速率表与声明 HT/VHT 都不会改变实测吞吐。详见 `re/REPORT_V03_THROUGHPUT.md`。
->
-> 但“驱动侧无可改之处”**只在 2.4 GHz 与"发射速率由谁决定"这个子问题上成立**：0.3.1 修掉
-> 5 GHz 扫描的 band 标志（吞吐 2–3 倍）、0.3.2 修掉 TX 侧 988 字节帧长上限（上传此前基本不可用），
-> 两次都是驱动侧缺陷。
-> **上传已达厂商同量级**（端到端 5 GHz 上传 12.7–14.9 Mbit/s、下载 18.5–20.4 Mbit/s，
-> 厂商经出口核对 13.37–18.21）。曾流传的"差一个数量级 / 95.3 Mbit/s"是**近端 sink 口径，
-> 不可比**，该说法已退役（[TROUBLESHOOTING.md](TROUBLESHOOTING.md) 有辨析）。
-> 三条主线现在都已打通：**固件站点会话**（`sta_add_en`）、**WPA2 密钥路径**（`key_en=2`）、
-> **A-MPDU 聚合的组帧与推送**（`ampdu_en`，真实 TCP 下长跑 10,930 次聚合零断言；
-> UDP 满压需 `agg_pred_us>0`）。
-> 剩下的真瓶颈是**固件如何选空口速率**（内部 ARRM，不在 219 KB 镜像内），
-> 以及**被对端挡住的 A-MSDU 大单帧路线**。想帮忙的话，最有价值的是
-> **官方 Linux 源码 / 含 RAM 段的完整固件**，或**一台支持 A-MSDU 的 AP**。
+| 你有的条件 | 最有帮助的结果 |
+|---|---|
+| 有掉线日志 | 按[排查指南](TROUBLESHOOTING.md#issue1)提取同一端口的时间线，附首次异常前后各约 30 秒的脱敏摘要 |
+| 有独立测试机和网卡 | 同一内核和接入点，分别记录扫描恢复关闭和开启时的关联、信标增量、丢包和 USB 事件。出现异常立即停止 |
+| 只有源码 | 在装有 GCC 的环境运行 `python3 ci/test_scan_probe_mode.py` 和 `python3 ci/test_issue1.py -v`，为缺失的边界条件补回归用例 |
 
-不确定从哪里开始，可以先看带 `help wanted` 标签的 issue，或在 issue 中描述你的硬件环境。
+补丁请一次处理一个问题。写清修改前如何复现、修改后如何验证，以及哪些结果仍需实机确认。
+
+- **测试兼容性**。报告内核版本、主板、加载和联网结果。失败时请附[脱敏后的日志](TROUBLESHOOTING.md)。
+- **验证无线功能**。有支持 A-MSDU 的接入点或 802.1X 测试环境时，请在 Issue 中说明测试条件。
+- **完善开发流程**。欢迎补充 KmodLab 回归用例、安装脚本测试和文档修正。
+- **补充公开资料**。欢迎提供厂商公开文档的链接，特别是固件选速和接收速率字段的说明。请勿上传厂商文件。
+
+当前状态见 [README](README.md#项目状态)。涉及实机的改动先读[硬件相关纪律](#5-硬件相关纪律)，
+所有提交都需遵守[公开边界](#6-不要提交的内容)和 [DCO](#41-dco)。
 
 ## 2. 开发环境
 
-- 目标环境：Ubuntu 24.04，内核 `7.0.0-31-generic`，x86_64（这是开发与验证所用的组合）
-- 依赖：`build-essential`、`linux-headers-$(uname -r)`、`usb-modeswitch`、`sg3-utils`、`eject`
-- 编译与运行方式见 `README.md`。本驱动必须在真机与真卡上验证，CI 只能保证编译通过
-- 需要一张 `350b:9612` 网卡，判定方法见 `supported-device-IDs`
+<a id="kmodlab"></a>
+
+### 在 Windows 上用 KmodLab 开发
+
+本节使用 [KmodLab 0.14.0 beta](https://github.com/Spkicn/KmodLab) 和 WSL2 中的 Ubuntu 26.04（x86_64）。
+首次准备 SDK 需要网络和至少 1.5 GiB 可用空间。Kbuild 会在 WSL 中执行项目构建命令，请使用可信源码和普通用户。
+
+在 `zt9612-linux` 根目录打开 PowerShell，已有同级 `KmodLab` 目录时跳过克隆。
+
+```powershell
+git clone https://github.com/Spkicn/KmodLab.git ..\KmodLab
+wsl -l -v
+# 默认发行版名为 Ubuntu，若实际名称不同，按列表设置
+# $env:KMODLAB_DISTRO = "Ubuntu-26.04"
+..\KmodLab\kmodlab.cmd doctor
+..\KmodLab\kmodlab.cmd test kmodlab.toml
+```
+
+在 VS Code 打开驱动仓库，按 `Ctrl+Shift+B` 执行同一测试，也可从「运行任务」选择仅编译。
+[编辑器任务](.vscode/tasks.json)使用同级目录。若框架在其他位置，直接从驱动根目录调用其启动器即可。
+原生 Ubuntu 26.04 下可从框架目录运行 `python3 -m kmodlab test ../zt9612-linux/kmodlab.toml`。
+
+[配置文件](kmodlab.toml)指定 `driver/` 为源码目录，KmodLab 会复制该目录到临时工作区，
+请勿把私钥或固件留在其中。测试使用现有的 `obj-m += zt9612.o`，不运行安装脚本。
+
+| 阶段 | 通过条件 |
+|---|---|
+| `build` | 生成 `zt9612.ko`，`modinfo` 中 USB 别名以 `usb:v350Bp9612d` 开头 |
+| `test` | 编译后在 QEMU 加载模块及依赖，出现 `KML_LOADED zt9612` 和 `KML_EXISTS /sys/bus/usb/drivers/zt9612`。关机后最终输出 `PASS test zt9612` 和内核版本，退出码为 0 |
+| 实机 | Linux 目标机重新编译、按需签名，用真卡验证固件、IPC、扫描、关联和联网，步骤见[安装与验收](INSTALL.md) |
+
+无卡测试不会调用设备的 `probe`，也不会创建 `/dev/zt9612` 或无线接口。
+查看命令末尾打印的 `report.html`。报告在框架的 `runs/` 下，`build.log` 记录编译过程，`serial.log` 记录客户机日志。
+反馈时注明测试层次并隐去本地路径和设备标识。
+
+### 本地固件和 USB 检查
+
+[固件测试配置](kmodlab-firmware.toml)需要 KmodLab 0.10 或以上。请先用 `--version` 确认版本。
+0.9 用户继续使用上面的 `kmodlab.toml`。把下面的示例路径换成存放[两份固件](firmware/README.md)的目录，
+文件名必须是 `zt9612_fw.bin` 和 `zt9612_settings.bin`。固件不入库。
+
+```powershell
+..\KmodLab\kmodlab.cmd --version
+..\KmodLab\kmodlab.cmd test kmodlab-firmware.toml --firmware-dir "D:\local\firmware"
+..\KmodLab\kmodlab.cmd usb
+# 把下面的总线号换成上一条命令列出的 Windows 总线号
+..\KmodLab\kmodlab.cmd usb --check 350b:9612 --windows-bus 1-3 --json
+```
+
+第一条测试仍是无卡测试。主机和客户机分别校验 SHA-256，串口日志应出现两条 `KML_FIRMWARE_OK`。
+这只能确认客户机里的文件符合预期。未指定 `--firmware-dir` 时无卡测试跳过固件。
+
+两条 `usb` 命令只读取本机状态，不共享或接管设备。未共享时预检返回非零退出码，
+`ready` 为 `false`。检查 `issues` 和 `warnings`，不要强制替换 Windows 驱动。
+真卡测试另需确认独立网络和断电恢复条件。使用固件配置透传时必须提供 `--firmware-dir`
+和 `--require-bound`。框架还会等待 `/dev/zt9612`，节点出现后仍需单独验证 IPC 往返和无线功能。
+
+### 只准备无线测试镜像
+
+使用 KmodLab 0.14 和框架自带的 WPA2 示例配置。把固件目录换成本机路径，
+保留 `--prepare-only`。内核和依赖已缓存时可加 `--offline`。
+
+```powershell
+..\KmodLab\kmodlab.cmd test kmodlab-firmware.toml --prepare-only --firmware-dir "D:\local\firmware" --wifi-profile ..\KmodLab\examples\wifi\station.toml --usb 350b:9612 --require-bound --bidirectional
+```
+
+`PASS prepare` 表示主机已校验固件、编译驱动并准备镜像。此步骤不启动客户机、不接管网卡、
+不询问密码，也没有实际收发数据。实机测试前请阅读[框架的无线测试说明](https://github.com/Spkicn/KmodLab/blob/main/docs/station.md)，
+只在本地 `station.local.toml` 中保存测试网络参数，不要写入密码。Windows 已初始化过的网卡
+再次装载固件前需要断电复位，并确保驱动能在 ROM 接收窗口内接管设备。
+
+### 选择内核
+
+```powershell
+..\KmodLab\kmodlab.cmd build kmodlab.toml
+..\KmodLab\kmodlab.cmd kernels --available
+# 用本机已缓存且支持无线栈的内核替换示例版本
+..\KmodLab\kmodlab.cmd test kmodlab.toml --offline -k 7.0.0-34-generic -k 7.0.0-48-generic
+```
+
+KmodLab 的基础调试内核默认没有无线栈。若 `modpost` 报 `ieee80211_* undefined`，
+改用 Ubuntu 通用内核，或用[无线配置片段](ci/kmodlab-wifi.config)单独构建调试内核。
+构建需要额外数 GiB 空间，不改变默认内核。将第二条命令的版本替换为第一条打印的 `Kernel ready` 值。
+
+```powershell
+..\KmodLab\kmodlab.cmd kernel-build --name zt9612 --config ci/kmodlab-wifi.config -j 4
+..\KmodLab\kmodlab.cmd test kmodlab.toml -k 7.0.14-kml-zt9612 --offline --kmemleak
+```
+
+该配置在框架的调试内核上启用无线栈、cfg80211 和 mac80211。
+`KML_KMEMLEAK_CLEAN` 仅表示本次扫描未发现疑似泄漏，无法验证拔卡、收发和固件异常路径。
+
+### 离线验证固件装载、IPC 和排查工具
+
+在仓库根目录运行以下命令。Python 脚本只用标准库，第一项还需支持 C11 的 GCC。
+测试使用合成固件、帧和日志，无需真卡、厂商文件或内核头文件。
+
+```bash
+python ci/test_fw_guard.py
+python ci/test_devtest.py -v
+python ci/test_issue1.py -v
+```
+
+第一项提取驱动的 M1 函数，在模拟 USB 环境逐次注入短写与超时，并检查异常应答后的停止位置。
+后两项检查 IPC 应答顺序、长度、超时处理、配置块生成以及事件摘要脱敏。
+KmodLab 可给 `test kmodlab.toml` 添加 `--param fw_guard=Y` 或 `--param fw_guard=N` 检查模块参数。
+无卡加载无法验证固件装载和无线收发。真卡验收见[启动排查](TROUBLESHOOTING.md#issue1)和
+[IPC 自测](TROUBLESHOOTING.md#ipc)。
+
+### 在 Linux 目标机上开发
+
+准备匹配当前内核的头文件和[编译依赖](INSTALL.md)。在仓库根目录运行 `make -C driver`。
+驱动行为变更请附实机日志，涉及数据面时还要验证 DHCP 和绑定无线接口的大包 ping。
+没有真卡时，请明确标记「未实机验证」。公开 CI 的编译矩阵与本地 KmodLab 测试各自独立。
 
 ## 3. 代码规范
 
@@ -88,12 +184,14 @@
 
 ### 3.4 文件组织
 
-当前是单文件实现（`driver/zt9612.c`，包含固件装载、IPC 与 mac80211）。暂不拆分，原因是
-单文件边界清晰、回归成本低；若将来要拆，可按 HIF 层、消息层、mac80211 层的划分进行，
-请单独开 issue 讨论。
+[driver/zt9612.c](driver/zt9612.c) 是唯一参与编译的源文件。`driver/zt9612_fw.c` 只保留作对照。
 
-> 历史上还存在一份 `driver/_mac_section.c`（mac80211 区段的只读摘录）。它不参与编译，
-> 又长期与源码漂移，已在 v0.2.0 删除。
+| 路径 | 从哪里开始读 |
+|---|---|
+| 固件 | `zt_boot()` 解析 `ZT` 容器，分块传输，按整段计算 XOR16，等待启动通知 |
+| 控制 | `zt_cmd()`、`zt_send()`、`zt_recv()` 与 `zt_run_init()`。`WLAN` 帧头后接小端长度、类型和载荷，IPC 使用 `lmac_msg`，主机 `src_id=100` |
+| 数据 | 发送工作项 `zt_tx_work()` 构造描述符并提交 USB 传输，接收端由 `zt_rx_inject()` 向 mac80211 递交帧 |
+| 拔卡 | `zt_disconnect()` 先禁止新 I/O，再按有界等待规则停止收发 |
 
 ## 4. 提交规范
 
@@ -172,7 +270,7 @@ Signed-off-by: 你的名字 <you@example.com>
    可远端自动完成，**不需要物理拔插**）。只有**真正断 USB VBUS** 才会重开芯片 ROM
    的秒级固件接收窗口；热 `reboot`、端口 disable、设备/驱动 unbind-bind、
    `USBDEVFS_RESET`、`authorized` 往返、`xhci_hcd` unbind→bind 全部实测无效。
-   配方与四个必守细节见 `docs/06` §2.4（本地保留文档）。
+   操作前请先看[恢复要求](TROUBLESHOOTING.md#recovery)。
 
 ## 6. 不要提交的内容
 
