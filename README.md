@@ -1,5 +1,7 @@
 # zt9612: ZT9612U USB Wi-Fi 6 网卡的 Linux 驱动
 
+**简体中文** · [English](README.en.md)
+
 [![编译](https://github.com/Spkicn/zt9612-linux/actions/workflows/build.yml/badge.svg)](https://github.com/Spkicn/zt9612-linux/actions/workflows/build.yml)
 [![代码风格](https://github.com/Spkicn/zt9612-linux/actions/workflows/checkpatch.yml/badge.svg)](https://github.com/Spkicn/zt9612-linux/actions/workflows/checkpatch.yml)
 [![许可证 GPL-2.0-only](https://img.shields.io/badge/License-GPL--2.0--only-blue.svg)](LICENSE)

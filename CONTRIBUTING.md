@@ -1,5 +1,7 @@
 # 贡献指南
 
+**简体中文** · [English](CONTRIBUTING.en.md)
+
 ## 1. 可以参与的工作
 
 后续开发以社区贡献为主。即使没有补丁，也可以在 [Issue #1](https://github.com/Spkicn/zt9612-linux/issues/1)
@@ -139,6 +141,9 @@ KmodLab 可给 `test kmodlab.toml` 添加 `--param fw_guard=Y` 或 `--param fw_g
 没有真卡时，请明确标记「未实机验证」。公开 CI 的编译矩阵与本地 KmodLab 测试各自独立。
 
 ## 3. 代码规范
+
+面向用户的指南保留中文原文，英文版使用同目录的 `*.en.md`。更新命令、默认值和验证范围时请同步两版。
+历史实验记录保留中文，英文变更记录概述发布内容和当前未发布改动。
 
 ### 3.1 风格
 

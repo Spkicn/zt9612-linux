@@ -1,5 +1,7 @@
 # 安装与验收
 
+**简体中文** · [English](INSTALL.en.md)
+
 本页用于在 Linux 目标机上安装真卡。只需在 Windows 上编译或验证模块加载时，请用
 [KmodLab 开发流程](CONTRIBUTING.md#kmodlab)，跳过本页。
 

@@ -1,5 +1,7 @@
 # 故障排查与恢复
 
+**简体中文** · [English](TROUBLESHOOTING.en.md)
+
 先在 Linux 目标机上保存现场。若是 KmodLab 编译或虚拟机启动失败，请先看
 [开发指南](CONTRIBUTING.md#kmodlab)和该次运行的 `build.log`、`serial.log`。
 

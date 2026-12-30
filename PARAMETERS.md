@@ -1,5 +1,7 @@
 # 模块参数与调试接口
 
+**简体中文** · [English](PARAMETERS.en.md)
+
 日常联网建议保留默认值。实验开关的测试条件与更正见[变更记录](CHANGELOG.md#unreleased)。
 持久配置参考 [zt9612.conf](zt9612.conf)。切换加载参数请重启，避免反复装卸模块。
 运行时诊断参数（如 `rx_debug`）可通过 sysfs 写入。
