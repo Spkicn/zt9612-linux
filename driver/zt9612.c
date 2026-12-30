@@ -162,6 +162,10 @@ static bool fw_guard;
 module_param(fw_guard, bool, 0444);
 MODULE_PARM_DESC(fw_guard, "按已验证的 ROM 应答检查固件装载（默认关闭）");
 
+static bool add_if_guard;
+module_param(add_if_guard, bool, 0444);
+MODULE_PARM_DESC(add_if_guard, "校验 MM_ADD_IF_CFM 并传播失败（默认关闭）");
+
 static int do_boot = 1;
 module_param(do_boot, int, 0644);
 MODULE_PARM_DESC(do_boot, "download firmware (default 1); set 0 to reuse an already running firmware");
@@ -1737,6 +1741,31 @@ static void zt_ba_del(struct zt_dev *z, u8 tid)
 }
 /* `zt_mac_ampdu_action()` 定义在 `zt_from_hw()` 之后（ops 结构体前）。 */
 
+/*
+ * 只解释 MM_ADD_IF_CFM 的固定前缀 { u8 status; u8 inst_nbr; }。
+ * rlen 是 zt_cmd() 截断后的有效参数字节数；尾随字段不参与判定。
+ * inst_nbr 由固件分配，成功与否只看 status，不能把非零值当作失败。
+ */
+static int zt_check_add_if_cfm(struct zt_dev *z, int ret, const u8 *resp, u16 rlen)
+{
+	if (ret) {
+		dev_err(&z->intf->dev, "MM_ADD_IF: zt_cmd failed: %d\n", ret);
+		return ret;
+	}
+	if (rlen < 2) {
+		dev_err(&z->intf->dev, "MM_ADD_IF_CFM: params len=%u (< 2)\n", rlen);
+		return -EPROTO;
+	}
+	if (resp[0]) {
+		dev_err(&z->intf->dev, "MM_ADD_IF_CFM: rejected, status=%u inst_nbr=%u\n",
+			resp[0], resp[1]);
+		return -EREMOTEIO;
+	}
+	dev_info(&z->intf->dev, "MM_ADD_IF_CFM: status=%u inst_nbr=%u\n",
+		 resp[0], resp[1]);
+	return 0;
+}
+
 static int zt_run_init(struct zt_dev *z)
 {
 	static const u8 zeros13[13];
@@ -1808,8 +1837,12 @@ static int zt_run_init(struct zt_dev *z)
 	memcpy(addif + 1, z->mac, 6);
 	addif[7] = 0x00;			/* p2p */
 	rlen = 0;
-	if (zt_cmd(z, 0x0006, addif, sizeof(addif), 0x0007, 3000, resp, &rlen) ||
-	    rlen < 2) {
+	ret = zt_cmd(z, 0x0006, addif, sizeof(addif), 0x0007, 3000, resp, &rlen);
+	if (add_if_guard) {
+		ret = zt_check_add_if_cfm(z, ret, resp, rlen);
+		if (ret)
+			return ret;
+	} else if (ret || rlen < 2) {
 		dev_warn(&z->intf->dev, "MM_ADD_IF 无 CFM\n");
 	} else {
 		/* mm_add_if_cfm = { u8 status; u8 inst_nbr; } */
