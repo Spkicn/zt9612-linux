@@ -30,11 +30,24 @@ request_firmware(&st, "zt9612_settings.bin", ...)
    设备出厂默认就是这张光盘（`350b:f179`，卷标 "Wi-Fi6 Adapter"）。
    在 Windows 上运行里面的 `auto_load.exe` 安装驱动后，在安装目录
    （通常 `C:\Program Files (x86)\...` 或驱动解压目录）里找 `zt9612_fw.bin`
-   和 `zt9612_settings.bin`；也可以直接从光盘里的 CAB 中解出来。
+   和 `zt9612_settings.bin`。部分光盘的 CAB 只有主固件和 `rwnx_settings.ini`，见下节。
 2. **向模组厂商索取**
    厂商有 Linux/Android 驱动包 `ZTOP_ACEV100_Android_wifi_bt_*.tar.gz`
    （内含 `fw/zt9612_fw.bin`）。模组型号 **ZT9612U V1.0**，平台 **ACEV100**。
 3. **问卖家 / 原厂 FAE** —— 淘宝/京东/亚马逊卖家通常能转给原厂技术支持。
+
+## 只有主固件时如何准备配置块
+
+[Issue #1](https://github.com/Spkicn/zt9612-linux/issues/1) 的跟帖给出了已知配置块的内容。
+本地比对确认，首字节为 `0x01`、后接 211 个零字节，与上表配置块逐字节相同。
+把主固件放在可写目录里，从仓库根目录运行以下命令，Windows 上可将 `python3` 换成 `python`。
+
+```bash
+python3 scripts/prepare-settings.py /path/to/firmware-dir
+```
+
+脚本先核对主固件大小和 SHA-256，再在同一目录创建配置块。已有文件只校验，不覆盖。
+它只适用于表中这个版本，不能转换任意 INI。无需管理员权限，不访问设备。
 
 ## 安装
 
@@ -50,7 +63,9 @@ sudo ./scripts/install-firmware.sh ~/zt9612_fw.bin ~/zt9612_settings.bin
 
 `zt9612_settings.bin`（212 字节）是固件下载协议里的"配置块"，
 由驱动写到设备地址 `0x210CE700`，整段 XOR16 校验值为 `0x0001`。
-它和驱动盘里的 `rwnx_settings.ini` 是同一份配置的两种形式。
+当前驱动在请求配置块失败时会记录 `no settings firmware, skipping` 并继续启动。
+主固件启动成功不能说明配置块已装载。安装脚本要求两份文件齐全，建议按此基线复测。
+尚无证据表明缺少该文件会导致 USB 断开。
 
 ## 如果将来拿到再分发许可
 
