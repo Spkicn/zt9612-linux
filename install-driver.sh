@@ -1,23 +1,11 @@
-#!/bin/sh
+#!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
 #
 # ZT9612U (ZTOP / ACEV100) USB Wi-Fi 驱动安装脚本
 #
-# 当前驱动能力（务必先读）：
-#   已实现并实机验证：固件装载（M1）、IPC 初始化 + /dev/zt9612 通道（M2）、
-#   mac80211 接口（M3.1）、双频扫描（M3.2/M3.5）、关联（M3.3）、数据面（M3.4）、
-#   WPA2-PSK 加密（CCMP 由 mac80211 软件加解密）
-#   ⇒ 装完手动加载后可以得到一个 managed 模式的无线接口（名字按 MAC 生成，
-#     形如 wlx + 12 位十六进制），能扫描、关联、DHCP、ping 外网。
-#   实测吞吐（**端到端**，对端 TCP sink 接收侧逐字节核对）：5 GHz 上传 12.7–14.9 Mbit/s、
-#   下载 18.5–20.4 Mbit/s；2.4 GHz 上传 6.5–7.5 Mbit/s；UDP 容量上限 15.0 Mbit/s。
-#   同空口下载更快 ⇒ **约 15 Mbit/s 是固件 TX 侧上限，不是链路容量**；厂商**经出口核对**的
-#   空口实测是 13.37–18.21 Mbit/s ⇒ 属同一量级。流传的"厂商 95.3 Mbit/s（差 26 倍）"
-#   是**近端 TCP sink 口径、不可比**，该说法已退役。固件站点会话与 A-MPDU 聚合都已实现
-#   并能长跑（TCP 下 10,930 次零断言），但**都不提升吞吐**（`ampdu_en` 默认关）；
-#   主机侧七个提速杠杆已逐一实测证否，速率由固件内部 ARRM 决定。
-#   注意：`iw link` 报的 1.0 Mbit/s **不是**真实发射速率，见 TROUBLESHOOTING.md。
-#   本脚本只负责把模块正确编译、签名、安装，并把已知风险（见 TROUBLESHOOTING.md）挡住。
+# 支持双频扫描、WPA2-PSK 和 DHCP。能力和兼容性见 README.md。
+# 安装前准备两份固件，详见 INSTALL.md。默认禁止开机自动加载。
+# 安装末尾会清空内核日志并手动加载一次，换模块请重启，勿反复装卸。
 #
 # 用法:
 #   sudo ./install-driver.sh                # 默认：编译 + 安装，保留 blacklist（不自动加载）
@@ -39,7 +27,7 @@ for arg in "$@"; do
 		--enable-autoload) ENABLE_AUTOLOAD=1 ;;
 		--dkms)            USE_DKMS=1 ;;
 		-h|--help)
-			sed -n '3,22p' "$0"; exit 0 ;;
+			sed -n '3,/^set -u$/{ /^set -u$/d; p; }' "$0"; exit 0 ;;
 		*)
 			echo "未知参数: $arg（用 --help 看用法）"; exit 1 ;;
 	esac
@@ -80,20 +68,26 @@ if [ -n "$missing" ]; then
 fi
 
 # ---- 2. 固件检查（本仓库不附带固件，见 firmware/README.md）-----------------
-fw_ok=0
-if [ -f "$FW_DIR/${DRV_NAME}_fw.bin" ]; then
-	got=$(sha256sum "$FW_DIR/${DRV_NAME}_fw.bin" | cut -d' ' -f1)
-	if [ "$got" = "$FW_SHA" ]; then
-		fw_ok=1
-	else
-		echo "警告：$FW_DIR/${DRV_NAME}_fw.bin 的 SHA-256 与已知版本不符"
-		echo "  期望 $FW_SHA"
-		echo "  实际 $got"
+check_firmware() {
+	local file="$FW_DIR/$1" expected=$2 got
+	if [ ! -f "$file" ]; then
+		echo "缺少固件：$file"
+		return 1
 	fi
-fi
+	got=$(sha256sum "$file" | cut -d' ' -f1)
+	if [ "$got" != "$expected" ]; then
+		echo "警告：$file 的 SHA-256 与已知版本不符"
+		echo "  期望 $expected"
+		echo "  实际 $got"
+		return 1
+	fi
+}
+
+fw_ok=1
+check_firmware "${DRV_NAME}_fw.bin" "$FW_SHA" || fw_ok=0
+check_firmware "${DRV_NAME}_settings.bin" "$SET_SHA" || fw_ok=0
 if [ "$fw_ok" -ne 1 ]; then
 	echo
-	echo "缺少固件：$FW_DIR/${DRV_NAME}_fw.bin（+ ${DRV_NAME}_settings.bin）"
 	echo "本仓库不附带厂商固件（版权原因，见 firmware/README.md）。请自行取得后："
 	echo "  sudo $SRC_DIR/scripts/install-firmware.sh <固件所在目录>"
 	echo
@@ -145,8 +139,9 @@ if [ "$USE_DKMS" -eq 1 ]; then
 	if ! command -v dkms >/dev/null 2>&1; then
 		echo "--dkms 需要先安装 dkms：sudo apt install dkms"; exit 1
 	fi
-	# shellcheck disable=SC1091
-	. "$SRC_DIR/dkms.conf"
+	# dkms.conf 使用 Bash 数组，且构造 MAKE 时需要 DKMS 通常传入的内核版本。
+	# shellcheck source=dkms.conf
+	kernelver=$KVER . "$SRC_DIR/dkms.conf" || exit 1
 	echo "DKMS 安装 $PACKAGE_NAME/$PACKAGE_VERSION ..."
 	dkms remove "$PACKAGE_NAME/$PACKAGE_VERSION" --all >/dev/null 2>&1 || true
 	dkms install "$SRC_DIR" || { echo "DKMS 安装失败，日志："; exit 1; }
@@ -167,7 +162,7 @@ if [ "$ENABLE_AUTOLOAD" -eq 1 ]; then
 	echo "      曾观察到这条路径让机器启动后无法登录，根因是驱动漏设 wiphy 的父设备"
 	echo "      （缺少 SET_IEEE80211_DEV()），已在 v0.2.0 修复，但「干净开机自动加载」"
 	echo "      这条完整路径尚未重新复验过（见 TROUBLESHOOTING.md）。"
-	echo "      如果开机后机器异常，请参考 README 中的恢复步骤。"
+	echo "      如果开机后机器异常，请参考 TROUBLESHOOTING.md 中的恢复步骤。"
 else
 	printf 'blacklist %s\n' "$DRV_NAME" > "$BLACKLIST"
 	echo
@@ -186,7 +181,14 @@ if modprobe "$DRV_NAME" 2>/dev/null || insmod "$MODDESTDIR/$DRV_NAME.ko"; then
 	dmesg | tail -30
 	echo
 	echo "设备节点：$(ls -l /dev/$DRV_NAME 2>/dev/null || echo '未出现（看上面的 dmesg）')"
-	echo "网络接口：$(ls /sys/class/net 2>/dev/null | grep -E '^(wlx|wlan)' | head -1 || echo '未出现（看上面的 dmesg；接口名按 MAC 生成，不一定是 wlan0）')"
+	iface="未出现（未插卡时属正常现象，已插卡请检查 dmesg）"
+	for net in /sys/class/net/*; do
+		if [ "$(readlink -f "$net/device/driver/module")" = "/sys/module/$DRV_NAME" ]; then
+			iface=${net##*/}
+			break
+		fi
+	done
+	echo "网络接口：$iface"
 else
 	echo "加载失败，请把上面的 dmesg 贴到 issue 里"
 fi

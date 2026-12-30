@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # SPDX-License-Identifier: GPL-2.0-only
 #
 # ZT9612U 驱动卸载脚本
@@ -34,8 +34,9 @@ fi
 removed=0
 
 if command -v dkms >/dev/null 2>&1 && [ -f "$SRC_DIR/dkms.conf" ]; then
-	# shellcheck disable=SC1091
-	. "$SRC_DIR/dkms.conf"
+	# dkms.conf 使用 Bash 数组，且构造 MAKE 时需要 DKMS 通常传入的内核版本。
+	# shellcheck source=dkms.conf
+	kernelver=$KVER . "$SRC_DIR/dkms.conf" || exit 1
 	if dkms status "$PACKAGE_NAME/$PACKAGE_VERSION" 2>/dev/null | grep -q .; then
 		echo "dkms remove $PACKAGE_NAME/$PACKAGE_VERSION --all"
 		dkms remove "$PACKAGE_NAME/$PACKAGE_VERSION" --all && removed=1
