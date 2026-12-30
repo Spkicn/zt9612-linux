@@ -158,6 +158,10 @@ static int do_init = 1;
 module_param(do_init, int, 0644);
 MODULE_PARM_DESC(do_init, "run the synchronous IPC init sequence after boot (default 1)");
 
+static bool fw_guard;
+module_param(fw_guard, bool, 0444);
+MODULE_PARM_DESC(fw_guard, "按已验证的 ROM 应答检查固件装载（默认关闭）");
+
 static int do_boot = 1;
 module_param(do_boot, int, 0644);
 MODULE_PARM_DESC(do_boot, "download firmware (default 1); set 0 to reuse an already running firmware");
@@ -781,6 +785,13 @@ static int zt_send(struct zt_dev *z, u16 type, const u8 *payload, u16 hlen)
 
 	ret = usb_bulk_msg(z->udev, usb_sndbulkpipe(z->udev, z->ep_out),
 			   z->tx, total, &sent, 2000);
+	if (hlen && (type == T_FW_START || type == T_FW_WRITE || type == T_FW_WRITE_LAST)) {
+		if (fw_guard && !ret && sent != total)
+			ret = -EREMOTEIO;
+		if (ret)
+			dev_err(&z->intf->dev, "fw out: sub=%u sent=%d/%u err=%d\n",
+				payload[0], sent, total, ret);
+	}
 	if (ret)
 		dev_err(&z->intf->dev, "bulk OUT failed (%d)\n", ret);
 	return ret;
@@ -1819,7 +1830,28 @@ static int zt_run_init(struct zt_dev *z)
 
 /* ------------------------------------------------------------------ 固件装载 */
 
-static int zt_wait_fw_ack(struct zt_dev *z, u8 want_sub, int timeout_ms)
+/* 已经匹配了类型与子命令。只校验声明的载荷，允许 USB 尾部填充。 */
+static int zt_check_fw_ack(const u8 *frame, int len, u32 addr)
+{
+	static const u8 ready[] = { SUB_FW_READY, 0, 1, 0, 0, 0, 9, 0 };
+	const u8 *p = frame + 8;
+	u16 hlen = get_unaligned_le16(frame + 4);
+
+	if (hlen > len - 8)
+		return -EPROTO;
+	if (p[0] == SUB_FW_READY) {
+		if (hlen != sizeof(ready) || memcmp(p, ready, sizeof(ready)))
+			return -EPROTO;
+		return 0;
+	}
+
+	/* 分段确认含子命令、目标地址和状态。 */
+	if (hlen < 6 || get_unaligned_le32(p + 1) != addr)
+		return -EPROTO;
+	return p[5] ? -EIO : 0;
+}
+
+static int zt_wait_fw_ack(struct zt_dev *z, u8 want_sub, u32 addr, int timeout_ms)
 {
 	unsigned long end = jiffies + msecs_to_jiffies(timeout_ms);
 	u16 type = 0;
@@ -1828,8 +1860,11 @@ static int zt_wait_fw_ack(struct zt_dev *z, u8 want_sub, int timeout_ms)
 	while (time_before(jiffies, end)) {
 		if (zt_recv(z, &type, &l, 100))
 			continue;
-		if (type == T_FW_WRITE && l > 8 && z->rx[8] == want_sub)
-			return 0;
+		if (type != T_FW_WRITE || l <= 8 || z->rx[8] != want_sub)
+			continue;
+		if (fw_guard)
+			return zt_check_fw_ack(z->rx, l, addr);
+		return 0;
 	}
 	return -ETIMEDOUT;
 }
@@ -1854,13 +1889,6 @@ static int zt_write_blocks(struct zt_dev *z, u32 addr, const u8 *data, u32 len)
 			memset(z->pl + 13, 0, 3);
 			memcpy(z->pl + 16, data + off, blen);
 			ret = zt_send(z, T_FW_WRITE_LAST, z->pl, 16 + blen);
-			if (ret)
-				return ret;
-			ret = zt_wait_fw_ack(z, SUB_FW_ACK, 2000);
-			if (ret) {
-				dev_warn(&z->intf->dev, "no ack for %#010x\n", addr);
-				return ret;
-			}
 		} else {
 			z->pl[0] = SUB_FW_BLOCK;
 			put_unaligned_le32(addr, z->pl + 1);
@@ -1869,8 +1897,19 @@ static int zt_write_blocks(struct zt_dev *z, u32 addr, const u8 *data, u32 len)
 			z->pl[11] = 0;
 			memcpy(z->pl + 12, data + off, blen);
 			ret = zt_send(z, T_FW_WRITE, z->pl, 12 + blen);
-			if (ret)
+		}
+		if (ret) {
+			dev_err(&z->intf->dev, "fw block: part=%s block=%u/%u err=%d\n",
+				addr == SETTINGS_ADDR ? "settings" : "image", i + 1, nblk, ret);
+			return ret;
+		}
+		if (i == nblk - 1) {
+			ret = zt_wait_fw_ack(z, SUB_FW_ACK, addr, 2000);
+			if (ret) {
+				dev_warn(&z->intf->dev, "fw ack: part=%s err=%d\n",
+					 addr == SETTINGS_ADDR ? "settings" : "image", ret);
 				return ret;
+			}
 		}
 	}
 	dev_info(&z->intf->dev, "  wrote addr=%#010x len=%u (%u blocks) cs=%#06x\n",
@@ -1907,9 +1946,14 @@ static int zt_boot(struct zt_dev *z)
 		ret = zt_send(z, T_FW_START, z->pl, 1);
 		if (ret)
 			goto out;
-		if (!zt_wait_fw_ack(z, SUB_FW_READY, 3000)) {
+		ret = zt_wait_fw_ack(z, SUB_FW_READY, 0, 3000);
+		if (!ret) {
 			dev_info(&z->intf->dev, "hello ack: yes (try %d)\n", i + 1);
 			break;
+		}
+		if (ret != -ETIMEDOUT) {
+			dev_err(&z->intf->dev, "fw ready: unexpected reply (try %d)\n", i + 1);
+			goto out;
 		}
 		dev_warn(&z->intf->dev, "hello ack timeout (try %d/3)\n", i + 1);
 	}
@@ -1963,11 +2007,26 @@ static int zt_boot(struct zt_dev *z)
 		u16 type = 0;
 		int len = 0;
 
+		if (fw_guard)
+			ret = -ETIMEDOUT;
 		while (time_before(jiffies, end)) {
 			if (zt_recv(z, &type, &len, 100))
 				continue;
+			if (fw_guard) {
+				/* 已验证的启动通知只有消息头，无参数。 */
+				if (type != T_IPC || len < 16 ||
+				    get_unaligned_le16(z->rx + 4) != 8 ||
+				    get_unaligned_le16(z->rx + 8) != 0x0200 ||
+				    get_unaligned_le16(z->rx + 14))
+					continue;
+				ret = 0;
+			}
 			dev_info(&z->intf->dev, "boot notify: type=%#06x len=%d\n", type, len);
 			break;
+		}
+		if (ret) {
+			dev_err(&z->intf->dev, "fw notify: timeout\n");
+			goto out;
 		}
 		msleep(50);
 	}
