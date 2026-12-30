@@ -183,6 +183,10 @@ static int scan_probe;
 module_param(scan_probe, int, 0644);
 MODULE_PARM_DESC(scan_probe, "0=passive scan (default), 1=send own probe request, 2=replay vendor probe");
 
+static bool scan_restore;
+module_param(scan_restore, bool, 0444);
+MODULE_PARM_DESC(scan_restore, "已关联扫描后恢复工作信道（默认关闭）");
+
 /* M3.4 实验：TX 变体（用于定位"帧被接受但没发出去"的原因） */
 static int tx_ep = EP_TX_NUM;		/* 发送端点号（5/6/7 试验） */
 module_param(tx_ep, int, 0644);
@@ -655,9 +659,13 @@ struct zt_dev {
 	u16			scan_freqs[ZT_MAX_SCAN_CH];
 	int			scan_nfreqs;
 	u16			scan_freq;
+	u16			scan_home_freq;	/* 仅保存本次扫描前的关联频率 */
+	bool			scan_require_cfm;	/* 解除关联后仍须检查确认 */
 	bool			scan_active;
 	bool			scan_aborted;
 	bool			scan_running;
+	/* 本次扫描固定的有效模式：0 不探测，1 自建，2 厂商。 */
+	u8			scan_probe_mode;
 
 	/* M3.4 TX：EP5-OUT + 28 字节描述符 */
 	u8			ep_tx;
@@ -3964,6 +3972,7 @@ static void zt_mac_bss_info_changed(struct ieee80211_hw *hw, struct ieee80211_vi
 		if (sta_add_en)
 			zt_sta_add(z, vif->cfg.aid, info->bssid);
 	} else {
+		WRITE_ONCE(z->scan_home_freq, 0);
 		zt_sta_del(z);
 	}
 }
@@ -4008,14 +4017,64 @@ static int zt_scan_setup(struct zt_dev *z)
 	return 0;
 }
 
+/* mac80211 的工作信道未变，扫描结束后不一定再调用 config。 */
+static int zt_scan_finish(struct zt_dev *z)
+{
+	u8 idle = 1;
+	u16 freq;
+	int ret;
+
+	ret = zt_cmd_fifo(z, 0x0022, &idle, 1, 0x0023, 1000);
+	if (ret)
+		return READ_ONCE(z->scan_require_cfm) ? ret : 0;
+	if (!READ_ONCE(z->scan_home_freq) || !READ_ONCE(z->alive))
+		return 0;
+	if (tx_prep && zt_scan_setup(z))
+		return -EIO;
+
+	/* 使能期间可能已经解除关联或拔卡。 */
+	freq = READ_ONCE(z->scan_home_freq);
+	if (!freq || !READ_ONCE(z->alive))
+		return 0;
+	ret = zt_set_channel(z, freq);
+	if (!ret)
+		dev_info(&z->intf->dev, "scan: 工作信道 %u MHz 收到确认\n", freq);
+	return ret;
+}
+
+/*
+ * hw_scan 只把有效 opt-in 模式快照给异步工作；cfg80211 的
+ * n_ssids=0 表示被动扫描，非零的主动请求还需参数为 1 或 2。
+ */
+static u8 zt_scan_probe_request_mode(const struct cfg80211_scan_request *req)
+{
+	int mode;
+
+	if (req->n_ssids <= 0)
+		return 0;
+	mode = READ_ONCE(scan_probe);
+	if (mode != 1 && mode != 2)
+		return 0;
+	return mode;
+}
+
+/* 未知信道无法确认可发；NO_IR/RADAR 保持禁发。 */
+static bool zt_scan_probe_channel_ok(struct ieee80211_channel *ch)
+{
+	return ch && !(ch->flags & (IEEE80211_CHAN_NO_IR |
+				   IEEE80211_CHAN_RADAR));
+}
+
 static void zt_scan_work(struct work_struct *w)
 {
 	struct zt_dev *z = container_of(w, struct zt_dev, scan_work);
-	bool aborted = false, done = false;
+	bool aborted = false;
 	u8 chan[12];
+	u8 probe_mode;
 	int i;
 
 	mutex_lock(&z->lock);
+	probe_mode = READ_ONCE(z->scan_probe_mode);
 	if (!READ_ONCE(z->alive)) {
 		aborted = true;
 		goto out;
@@ -4064,38 +4123,39 @@ static void zt_scan_work(struct work_struct *w)
 		WRITE_ONCE(z->scan_freq, f);
 		if (f > 2500)
 			z->scan_ch_5g++;
-		if (zt_cmd_fifo(z, 0x0010, chan, 12, 0x0011, 1000))
+		if (zt_cmd_fifo(z, 0x0010, chan, 12, 0x0011, 1000)) {
 			dev_warn(&z->intf->dev, "scan: 切换信道 %u 无 CFM\n", f);
+			if (READ_ONCE(z->scan_require_cfm)) {
+				aborted = true;
+				goto out;
+			}
+		}
 		msleep(20);			/* 让信道先稳定（厂商 SET_CHANNEL→TX 中位 16ms） */
-		if (scan_probe) {
+		if (probe_mode) {
 			struct ieee80211_channel *ch = z->hw ?
 				ieee80211_get_channel(z->hw->wiphy, f) : NULL;
 
-			/* DFS/NO_IR 信道不做主动探测（合规；这些标志由 cfg80211 按
-			 * 当前监管域打在信道表上）。默认是被动扫描，不受影响。 */
-			if (ch && (ch->flags & (IEEE80211_CHAN_NO_IR |
-						IEEE80211_CHAN_RADAR)))
+			if (!zt_scan_probe_channel_ok(ch))
 				z->scan_probe_skip++;
-			else if (scan_probe == 1)
+			else if (probe_mode == 1)
 				zt_scan_probe(z, f);
-			else
+			else if (probe_mode == 2)
 				zt_scan_probe_vendor(z, f);
 		}
 		msleep(ZT_SCAN_DWELL_MS);
 	}
-	done = !aborted;
-	if (done) {
-		u8 v = 1;
-
-		zt_cmd_fifo(z, 0x0022, &v, 1, 0x0023, 1000);	/* 回到 idle */
+	if (!aborted && READ_ONCE(z->alive) && zt_scan_finish(z)) {
+		dev_warn(&z->intf->dev, "scan: 恢复工作信道失败\n");
+		aborted = true;
 	}
 out:
 	WRITE_ONCE(z->scan_active, false);
 	WRITE_ONCE(z->scan_freq, 0);
+	WRITE_ONCE(z->scan_probe_mode, 0);
 	WRITE_ONCE(z->scan_running, false);
 	dev_info(&z->intf->dev,
 		 "scan: 结束（%s）tx=%lu probe=%lu(跳过 %lu) beacon=%lu probe-resp=%lu 5G信道=%lu\n",
-		 done ? "完成" : "中止", z->tx_frames, z->tx_probes,
+		 aborted ? "中止" : "完成", z->tx_frames, z->tx_probes,
 		 z->scan_probe_skip, z->rx_beacons, z->rx_probe_resp,
 		 z->scan_ch_5g);
 	/* v0.3 阶段 B 观测：上报开关状态与计数（关掉时三项都是 0） */
@@ -4142,6 +4202,7 @@ static int zt_mac_hw_scan(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 {
 	struct zt_dev *z = zt_from_hw(hw);
 	struct cfg80211_scan_request *req = &hw_req->req;
+	u16 home_freq = 0;
 	int i;
 
 	if (READ_ONCE(z->scan_running))
@@ -4152,6 +4213,13 @@ static int zt_mac_hw_scan(struct ieee80211_hw *hw, struct ieee80211_vif *vif,
 	mutex_lock(&z->lock);
 	for (i = 0; i < req->n_channels; i++)
 		z->scan_freqs[i] = req->channels[i]->center_freq;
+	/* 请求和 vif 只在回调内有效；模式与工作频率都只保存标量。 */
+	WRITE_ONCE(z->scan_probe_mode, zt_scan_probe_request_mode(req));
+	if (scan_restore && vif && vif->cfg.assoc && hw->conf.chandef.chan)
+		home_freq = hw->conf.chandef.chan->center_freq;
+	WRITE_ONCE(z->scan_home_freq, home_freq);
+	/* 解除关联只撤销恢复目标，不能让缺少确认的扫描继续发命令。 */
+	WRITE_ONCE(z->scan_require_cfm, home_freq != 0);
 	z->scan_nfreqs = req->n_channels;
 	z->scan_aborted = false;
 	WRITE_ONCE(z->scan_running, true);
