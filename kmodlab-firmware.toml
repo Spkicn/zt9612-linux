@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# 只复制模块源码目录，沿用 driver/Makefile 的 Kbuild 入口。
+[module]
+name = "zt9612"
+source = "driver"
+
+# 默认不连接网卡。指定 USB 设备时还需检查驱动绑定和 IPC 节点。
+[test]
+alias_prefix = "usb:v350Bp9612d"
+sysfs = ["/sys/bus/usb/drivers/zt9612"]
+
+# 仅在选择 USB 设备时等待驱动创建 IPC 节点。
+usb_ready = "/dev/zt9612"
+
+# KmodLab 0.10 起通过 --firmware-dir 显式提供文件所在目录。
+[firmware]
+"zt9612_fw.bin" = "8562003c3558c7f608d5ff926d368d6de021c1ae12ac833978ea7c4e5a9ebe2d"
+"zt9612_settings.bin" = "58c2d73a4d2a1c1eb10a606a6e0bf6a201fb8f288fce1cbe0ce5364f7271fb46"

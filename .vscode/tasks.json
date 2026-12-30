@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-2.0-only
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "KmodLab：编译并验证 zt9612 驱动注册",
+      "type": "shell",
+      "command": "python3",
+      "args": ["-m", "kmodlab", "test", "${workspaceFolder}/kmodlab.toml"],
+      "options": {
+        "cwd": "${workspaceFolder}/../KmodLab"
+      },
+      "windows": {
+        "command": ".\\kmodlab.cmd",
+        "args": ["test", "${workspaceFolder}\\kmodlab.toml"]
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": ["$gcc"]
+    },
+    {
+      "label": "KmodLab：仅编译 zt9612",
+      "type": "shell",
+      "command": "python3",
+      "args": ["-m", "kmodlab", "build", "${workspaceFolder}/kmodlab.toml"],
+      "options": {
+        "cwd": "${workspaceFolder}/../KmodLab"
+      },
+      "windows": {
+        "command": ".\\kmodlab.cmd",
+        "args": ["build", "${workspaceFolder}\\kmodlab.toml"]
+      },
+      "group": "build",
+      "problemMatcher": ["$gcc"]
+    }
+  ]
+}

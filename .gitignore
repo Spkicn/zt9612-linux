@@ -12,6 +12,8 @@ re/
 tools/
 firmware_from_cd/
 vendor-request.txt
+# 本机 KmodLab 测试网络参数
+*.local.toml
 
 # ---- 厂商二进制：版权原因不入库，用户需自备（见 firmware/README.md）--------
 *.bin
@@ -53,6 +55,8 @@ ghidra*/
 ida*/
 
 # ---- 内核模块构建产物 -------------------------------------------------------
+/runs/
+/zt9612-debug-*.txt
 *.o
 *.o.*
 *.ko
@@ -121,14 +125,12 @@ hosts.yml
 .DS_Store
 Thumbs.db
 
-# ---- 本地 AI 助手设置（含机器相关路径，不入库）-------------------------------
-.claude/
-
-# ---- mimic 调研缓存（自取公开仓库的元数据/README，不入库）--------------------
-.mimic-cache/
-
-# ---- WorkBuddy 会话数据（本地笔记，不入库） ----------------------------------
-.workbuddy/
+# 根目录下的隐藏工作目录默认留在本机。公开仓库保留工作流和共享的构建任务。
+/.*/
+!/.github/
+!/.vscode/
+/.vscode/*
+!/.vscode/tasks.json
 
 # ---- Python 缓存（ci/ 与 scripts/ 下都有 Python 脚本）------------------------
 __pycache__/

@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# 只复制模块源码目录，沿用 driver/Makefile 的 Kbuild 入口。
+[module]
+name = "zt9612"
+source = "driver"
+
+# 不连接网卡，检查模块别名和 USB 驱动注册。无线接口要等实机探测成功才会出现。
+[test]
+alias_prefix = "usb:v350Bp9612d"
+sysfs = ["/sys/bus/usb/drivers/zt9612"]
